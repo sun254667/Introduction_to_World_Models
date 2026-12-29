@@ -1,0 +1,1479 @@
+% 第13章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{评测、部署与展望}
+\label{ch:eval-deploy}
+\begin{refsection}
+
+\begin{introduction}
+  \item 世界模型评测的四类困难与统一评测框架：L0-L7 阶梯、五维能力框架与基准映射
+  \item 代表性基准与最小报告规范：视频生成、具身与自动驾驶、3D/4D 与通用闭环
+  \item 闭环评测：从开环精度到任务成功率的范式转变、统计显著性与成本--效益
+  \item 部署约束与系统栈：延迟、内存、能耗、云端--边缘分工、失败模式与监控
+  \item 测试时适应、后训练与持续学习：TTT、AdaJEPA、RLVR
+  \item 高效推理、测试时扩展与数据缩放定律
+  \item 核心挑战与评测缺口：持续状态核、长时程一致性、因果与物理约束、跨尺度建模
+  \item 从专家模型到通用世界模型的路线图、安全伦理与治理
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{统一评测}：说明 L0--L7 阶梯与五维能力框架的关系，并能用“能力维度 $\times$ 证据阶梯 $\times$ 基准”定位一项评测工作；
+  \item \textbf{基准选择}：理解代表性基准测什么、不测什么，能根据场景、开环/闭环、成本与可复现性选择合适基准，并写出最小评测报告；
+  \item \textbf{闭环与部署}：解释闭环评测为何必要、代价何在，掌握部署约束矩阵、系统栈与常见失败模式；
+  \item \textbf{适应与加速}：区分测试时训练、测试时扩展、后训练与推理加速，说明 TTT、AdaJEPA、WorldCache、Flash-WAM 等方法的适用边界；
+  \item \textbf{挑战与治理}：用“挑战--评测缺口--设计目标”表分析持续状态核、长时程一致性、因果推理与跨尺度建模，并理解安全威胁模型与治理要求。
+\end{itemize}
+
+\vspace{\baselineskip}
+基础单元、模型单元与系统单元已经介绍了世界模型的概念基础、数学框架、输入接口、核心架构与系统应用。第1章建立概念框架，第2章提供数学基础，第3章讨论多模态输入，第4--8章分别介绍潜在状态、视频生成、JEPA、SSM 与 3D/4D 五类核心架构，第9章讨论代码世界模型，第10--12章讨论具身智能、自动驾驶与多智能体。至此，技术全景已基本展开，但一个根本问题仍未解决：\textbf{如何判断一个世界模型是否“好”，以及如何把它安全地部署到真实系统}。
+
+2026 年的《State of World Models 2026》报告指出，世界模型评测的一个核心问题是：“视觉真实感本身并不能预测功能效用”\cite{stateofworldmodels2026}。评测基准仍不成熟，物理一致性、长时程连贯性、动作条件化、因果结构、仿真到真实迁移、安全性和功能效用等维度都缺乏统一标准。更棘手的是，WorldArena 对 14 个代表性模型的系统评估揭示了显著的“感知--功能性差距”：高视觉质量不一定转化为强具身任务能力\cite{shang2026worldarena}。
+
+为了直观理解本章的问题，可以用“考试评分”作类比：如果只考一门课，排名很清楚；但世界模型要同时考预测精度、物理合理性、泛化能力、决策支持与计算效率五门课，不同模型在不同课程上的表现可能截然不同。从专家模型到通用世界模型的演进，是从专用模型走向通用模型：专用模型在各自领域出色，但跨领域泛化有限；通用模型需要在多个领域胜任，目前仍未实现。2026 年的综述《From Specialist to Generalist》明确指出：“尽管有向通用架构演化的趋势，但专用和通用范式注定共存”\cite{fromspecialisttogeneralist2026}。
+
+本章围绕一条主线组织：如何判断世界模型是否可信、如何部署、如何走向通用与安全。第13.1节建立统一评测框架，并给出最小报告规范；第13.2节讨论代表性基准；第13.3节讨论闭环评测；第13.4节讨论部署约束与系统栈；第13.5节讨论测试时适应、后训练与持续学习；第13.6节讨论高效推理、测试时扩展与数据缩放；第13.7节把核心挑战收敛为评测缺口与设计目标；第13.8节给出从专家模型到通用世界模型的路线图；第13.9节讨论安全、伦理与治理；第13.10节为本章小结。
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：从“评什么”到“如何可信地部署”}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+本章的核心判断是：\textbf{世界模型的评测不是一个分数，而是一个“能力维度 $\times$ 证据阶梯 $\times$ 基准”的三维证据体系}。L0-L7 阶梯回答“评到多强、离决策多远”；五维能力框架回答“评什么能力”；代表性基准回答“用什么工具测”。部署部分则要把测试时适应、后训练、推理加速与数据缩放放到同一张“约束--系统栈--失败模式”图中。第13.7节不再重复各架构章的技术细节，而是用一张“挑战-评测缺口-设计目标”表把前后章衔接起来。
+\end{tcolorbox}
+
+% ============================================================
+\section{世界模型评测的困难与统一评测框架}
+\label{sec:eval-framework-ch13}
+% ============================================================
+
+本节是本章的概念基础。它要回答三个问题：世界模型评测为什么难（13.1.1）；应该把“评到多强”分成哪些证据级别（13.1.2）；应该评哪些能力（13.1.3）。在此基础上，13.1.4 说明三者如何映射，13.1.5 给出基准选择与最小报告规范。13.1.6 把全书失败模式映射到 L0--L7 阶梯。
+
+\subsection{四类评测困难}
+\label{sec:eval-difficulties-ch13}
+
+世界模型的评测困难不是“指标不够多”，而是\textbf{评测对象本身是多义的}。2026 年的立场论文《How Should World Models Be Evaluated for Embodied Decision-Making?》把这一困难概括为：“领域一直在用一个名字评估几件不同的事情”\cite{howshouldwmeval2026}。这句话点出了四类相互纠缠的困难：标准缺失让不同工作无法比较；感知-功能差距让“好看”冒充“好用”；开环-闭环鸿沟让“预测准”冒充“决策好”；评估目标多义让“工件质量”冒充“决策效用”。四者关系如图~\ref{fig:eval-difficulties-ch13} 所示，下面逐类展开。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    center/.style={circle, draw=structurecolor, thick, fill=structurecolor!15,
+                   minimum size=2.6cm, align=center, font=\small\bfseries},
+    diff/.style={rectangle, rounded corners, draw=second, thick, fill=second!10,
+                 text width=3.0cm, minimum height=1.5cm, align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[center] (c) at (0,0) {世界模型\\评测困难};
+    \node[diff] (d1) at (-4.4,2.3) {\textbf{标准缺失}\\场景多样、输出异构、协议不一\\$\Rightarrow$ 数字不可比};
+    \node[diff] (d2) at (4.4,2.3) {\textbf{感知--功能差距}\\视觉质量高但任务成功率低\\$\Rightarrow$ 好看不等于好用};
+    \node[diff] (d3) at (-4.4,-2.3) {\textbf{开环--闭环鸿沟}\\开环误差小但闭环失败\\$\Rightarrow$ 预测准不等于决策好};
+    \node[diff] (d4) at (4.4,-2.3) {\textbf{评估目标多义}\\工件质量与决策效用混用\\$\Rightarrow$ 一个名字评几件事};
+    \foreach \d in {d1,d2,d3,d4} \draw[arrow] (c) -- (\d);
+  \end{tikzpicture}}
+  \caption{世界模型评测的四类困难及其后果。四者并非独立，而是相互放大：标准缺失使感知-功能差距难以被识别，目标多义又使开环-闭环鸿沟被掩盖。}
+  \label{fig:eval-difficulties-ch13}
+\end{figure}
+
+\textbf{困难一：标准缺失。}
+与图像分类有 ImageNet、语言模型有 GLUE 不同，世界模型没有一个被广泛接受的统一评测标准。这并不是因为标准建设滞后，而是因为三个结构性原因。第一，\textbf{应用场景高度多样}：游戏控制、机器人操作、自动驾驶、气候预测对“好”的定义不同：游戏要可交互，机器人要可执行，自动驾驶要安全，气候要长时稳定。第二，\textbf{输出空间异构}：潜在状态、像素视频、3D 高斯、占据栅格、动作序列，无法用同一套指标直接比较。第三，\textbf{评测协议不统一}：同一模型在不同数据集、不同滚动长度、不同动作条件化方式下结果差异很大。《State of World Models 2026》因此指出，“评测基准仍然不成熟”\cite{stateofworldmodels2026}。标准缺失的直接后果是：\textbf{论文之间的数字不可比，复现成本高，工程选型缺乏依据}。应对这一困难，不能只靠“再建一个基准”，而需要同时建立\textbf{最小报告规范}（见 13.1.5 节），让每项工作至少报告数据、协议、统计、预算与失败案例。
+
+\textbf{困难二：感知--功能差距。}
+“生成得好看”与“对决策有用”不是同一件事。WorldArena 对 14 个代表性模型的系统评估揭示了“显著的感知--功能性差距：高视觉质量不一定转化为强具身任务能力”\cite{shang2026worldarena}。这一差距有多个来源：视觉指标（FVD、PSNR）奖励纹理与光影，而决策需要的是几何、接触、因果与动作响应；生成模型可能把容量花在背景纹理上，而忽略夹爪与物体的交互区域；视觉上“合理”的未来，可能在物理上不可执行。感知-功能差距的实践含义是：\textbf{不能把视觉质量当作世界模型能力的代理指标}，必须补充功能效用评测（L4-L7）。这一差距也解释了为什么“视频生成等于世界建模”是一个需要谨慎对待的判断\cite{kang2025physical}。
+
+\textbf{困难三：开环--闭环鸿沟。}
+开环评测比较“预测的未来”与“留出的真实未来”，闭环评测把世界模型嵌入决策回路、执行任务并记录成功率。二者的差别不是“多跑几步”，而是\textbf{误差是否反馈}。在开环中，预测错了只是误差变大；在闭环中，预测错了会改变后续状态分布，使系统进入训练数据从未覆盖的区域。World-in-World 平台因此强调“以任务成功率作为核心指标，而非仅仅关注视觉质量”，该平台比较的是开环视觉指标，以及闭环中的规划、执行与再规划\cite{zhang2026worldinworld}。Bench2Drive 对同一模型同时报告开环平均 L2 和闭环驾驶得分。UniAD-Base 的开环平均 L2 为 0.73，闭环驾驶得分为 45.81，路线成功率为 16.36\%\cite{jia2024bench2drive}。开环-闭环鸿沟的实践含义是：\textbf{开环指标只能筛选候选，闭环成功率是部署前的必要证据，但仍需结合安全与资源约束}。
+
+\textbf{困难四：评估目标多义。}
+即使解决了前三个困难，还有一个更根本的问题：\textbf{我们到底在评“工件质量”还是“决策效用”}。前者问“生成的未来像不像、准不准”，后者问“基于这个未来能不能做出好决策”。两者同时涉及几条可以分开检查的轴：工件质量与决策效用、观察与干预、开环与闭环、固定策略评估与策略优化\cite{howshouldwmeval2026}。如果不先把这些轴分开，就会出现“用一个分数比较两件不同的事”的谬误。一个具体例子是：一个模型在 FVD 上优于另一个模型，但后者在闭环任务成功率上更高。这两个数字并不矛盾，因为它们评的不是同一件事。L0-L7 阶梯正是为拆开这些轴而提出的。
+
+\begin{table}[htbp]
+  \caption{世界模型评测的四类困难、表现与应对}
+  \label{tab:eval-difficulties-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.28\textwidth}p{0.28\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{困难类型} & \textbf{核心表现} & \textbf{应对策略} & \textbf{可行性} \\
+  \midrule
+  标准缺失 & 场景多样、输出异构、协议不一 & 标准化基准 + 最小报告规范 & 中 \\
+  感知--功能差距 & 视觉质量高但任务成功率低 & 引入 L4-L7 功能效用指标 & 高 \\
+  开环--闭环鸿沟 & 开环误差小但闭环失败 & 闭环平台 + 统计显著性分析 & 低 \\
+  评估目标多义 & 工件质量与决策效用混用 & L0-L7 阶梯 + 五维能力框架 & 高 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{L0-L7 评测阶梯：从工件质量到决策效用}
+\label{sec:eval-ladder-ch13}
+
+L0-L7 阶梯的设计原则是：\textbf{每一级回答一个越来越强的“模型是否支持具身决策”的问题}。它不是按“指标难度”排序，而是按“证据与决策的相关性”排序。图~\ref{fig:eval-ladder-ch13} 给出阶梯总览：L0-L3 评“工件质量”，L4-L7 评“决策效用”，L4 是分水岭。表~\ref{tab:eval-ladder-ch13} 给出每级的核心问题与典型指标，随后逐级展开。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    stepA/.style={rectangle, rounded corners=3pt, draw=blue!70, thick, fill=blue!10,
+                  text width=1.8cm, minimum height=0.6cm, align=center, font=\scriptsize},
+    stepB/.style={rectangle, rounded corners=3pt, draw=orange!80!black, thick, fill=orange!15,
+                  text width=1.8cm, minimum height=0.6cm, align=center, font=\scriptsize},
+    lbl/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+    \node[stepA] (a0) at (0, 0) {L0 视觉合理性};
+    \node[stepA] (a1) at (1.6, 0.6) {L1 记录未来预测};
+    \node[stepA] (a2) at (3.2, 1.2) {L2 语义对齐};
+    \node[stepA] (a3) at (4.8, 1.8) {L3 物理一致性};
+
+    \node[stepB] (a4) at (8.0, 2.4) {L4 动作条件化};
+    \node[stepB] (a5) at (9.6, 3.0) {L5 结果保真};
+    \node[stepB] (a6) at (11.2, 3.6) {L6 策略评估与排序};
+    \node[stepB] (a7) at (12.8, 4.2) {L7 策略优化};
+
+    \draw[dashed, thick, red!60] (6.4, -0.8) -- (6.4, 5.0);
+    \node[font=\scriptsize, text=red!70, align=center, fill=white, inner sep=3pt]
+      at (6.4, 4.9) {\textbf{L4 分水岭}\\工件质量 $\to$ 决策效用};
+
+    \draw[decorate, decoration={brace, amplitude=6pt, mirror}, thick, blue!70]
+      (0, -0.5) -- (5.7, -0.5) node[midway, below=0.15cm, font=\footnotesize, text=blue!80!black] {评“工件质量”（便宜、可自动）};
+    \draw[decorate, decoration={brace, amplitude=6pt, mirror}, thick, orange!80!black]
+      (7.1, -0.5) -- (12.8, -0.5) node[midway, below=0.15cm, font=\footnotesize, text=orange!80!black] {评“决策效用”};
+  \end{tikzpicture}}
+  \caption{L0--L3 看生成结果本身像不像、准不准。L4 是动作干预，可以开环完成：同一起点改动作，看预测是否变化。L5 看奖励、价值和结果是否保真。L6 看固定策略的评估与排序。L7 看策略优化。}
+  \label{fig:eval-ladder-ch13}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{世界模型评测的 L0-L7 阶梯}
+  \label{tab:eval-ladder-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.05\textwidth}p{0.15\textwidth}p{0.31\textwidth}p{0.27\textwidth}}
+  \toprule
+  \textbf{级别} & \textbf{名称} & \textbf{核心问题} & \textbf{典型指标} \\
+  \midrule
+  L0 & 视觉合理性 & 输出看起来像真实的图像或视频吗？ & FID, FVD, 美学评分, 人类偏好 \\
+  L1 & 记录未来预测 & 预测的未来与留出的真实未来匹配吗？ & MSE, PSNR, SSIM, LPIPS \\
+  L2 & 语义对齐 & 滚动与指令、任务和场景语义匹配吗？ & CLIPScore, VLM/LLM 评判 \\
+  L3 & 物理一致性 & 预测遵守物理规律吗？ & Physics-IQ, WorldModelBench \\
+  L4 & 动作条件化 & 模型对动作做出正确响应吗？ & 动作遵循度, 反事实测试 \\
+  L5 & 结果保真 & 奖励、价值、进度和成败是否预测得足够准？ & 奖励精度, 价值误差, 成败校准 \\
+  L6 & 策略评估与排序 & 固定策略在模型中的排序是否与真实环境一致？ & 策略排名相关性 \\
+  L7 & 策略优化 & 世界模型能用于策略优化吗？ & 策略性能增益 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{L0：视觉合理性。}
+这一级只问“看起来像不像”。典型指标是 FID、FVD、美学评分和人类偏好。它的优点是便宜、可大规模自动计算；缺点是\textbf{与决策几乎无关}。一个 FVD 很低的视频生成器，可能对动作毫无响应。L0 的合理用途是“排除明显崩坏的模型”，而不是“判断世界模型好不好”。WorldArena 的感知--功能差距正是 L0 高分、闭环任务低分的实证\cite{shang2026worldarena}。L0 与 L1 的区别在于：L0 不要求与真实未来对齐，只要求“像”；L1 要求与留出的真实未来对齐。
+
+\textbf{L1：记录未来预测。}
+这一级问“预测的未来是否匹配留出的真实未来”。典型指标是 MSE、PSNR、SSIM、LPIPS。它比 L0 更接近“预测”，但仍有一个结构性局限：\textbf{它只评估单条记录轨迹上的误差}，不测试模型对动作的响应，也不测试误差在闭环中的反馈。一个模型可以在 L1 上表现很好，却在 L4--L7 上失败，因为它学的是“平均未来”，而不是“动作条件未来”。L1 与 L2 的区别在于：L1 只看数值误差，L2 开始看语义是否对齐。
+
+\textbf{L2：语义对齐。}
+这一级问“滚动是否与指令、任务和场景语义匹配”。典型指标是 CLIPScore、VLM/LLM 评判。它开始引入“任务语义”，但仍然是\textbf{观察性}的：模型可以生成语义正确的视频，却不一定对动作做出因果上正确的响应。L2 的合理用途是检查“模型是否理解场景与指令”，而不是“模型是否能支撑决策”。L2 与 L3 的区别在于：L2 看“语义对不对”，L3 看“物理对不对”。
+
+\textbf{L3：物理一致性。}
+这一级问“预测是否遵守物理规律”。典型基准是 Physics-IQ、WorldModelBench，以及 ICML 2025 的物理规律边界研究\cite{physics-iq,worldmodelbench2025,kang2025physical}。Physics-IQ 的原始报告显示，当前视频生成模型在物理原理理解上“severely limited, and unrelated to visual realism”，最佳模型得分仅为 \textbf{29.5\%}，而真实视频对之间的物理方差基线为 \textbf{100\%}\cite{physics-iq}。L3 比 L2 更强，因为它要求模型不仅“语义对”，还要“物理对”。但 L3 仍有一个关键缺口：\textbf{物理一致不等于动作响应正确}。一个模型可以生成物理上合理的“平均未来”，却对不同动作给出几乎相同的预测。L3 的合理用途是排除“物理上不可能”的模型，并为 L4 做准备。L3 与 L4 的区别是分水岭：L3 看“预测本身是否合理”，L4 看“预测是否随动作因果变化”。
+
+\textbf{L4：动作条件化。}
+这一级问“模型对动作做出正确响应吗”。典型测试是动作遵循度和反事实测试：给定同一初始状态，改变动作，预测的未来是否发生\textbf{因果上正确}的变化。\textbf{本书将 L4 视为 L0-L3 与 L5-L7 的分水岭}：前四者评“工件”，L4 开始评“干预”\cite{howshouldwmeval2026}。一个模型在 L4 上失败，意味着它不能作为世界模型支持决策，因为它无法回答“如果我做不同的事，世界会怎样”。反事实测试的设计要点是：\textbf{不是看预测是否“不同”，而是看差异是否与动作的因果后果一致}。例如，向左打方向盘后，预测中自车轨迹应向左偏，且周围车辆的反应应符合交通因果，而不是仅仅“画面变了”。
+
+\textbf{L5：奖励、价值与结果保真。}
+这一级问“模型能否足够准确地预测成功、奖励、进度、约束违反或价值，以支持决策”。典型指标是奖励精度、价值误差和成败校准。一个画面并不完美的模型，只要保住决定奖励的变量，仍然可能有用；一个看起来逼真、却把失败说成成功的模拟器，则会误导策略优化。L5 与 L6 的区别在于：L5 看“结果变量对不对”，L6 看“固定策略的排序对不对”。
+
+\textbf{L6：策略评估与排序。}
+这一级问“基于世界模型的固定策略评估可靠吗”。典型指标是策略排名相关性：让多个固定策略在世界模型中执行，它们的成功率排序是否与真实环境一致。ProWorld 的工作正是这一级的代表：它要求世界模型返回完整观测空间并保留失败交互，使策略排名与真实成功率高度相关\cite{proworld2026}。L6 的合理用途是策略筛选，用固定策略的排序替代部分昂贵的真实试验。World-in-World、HUGSIM 和 Bench2Drive 报告的任务成功率，衡量的是决策是否有用\cite{zhang2026worldinworld,zhou2026hugsim,jia2024bench2drive}。策略优化后的真实环境增益见下一节的 L7。WRBench 检查相机离开再返回时事件状态是否还在，对应持续状态，证据级别接近 L3\cite{wrbench2026}。
+
+\textbf{L7：策略优化。}
+这一级问“世界模型能用于策略优化吗”。核心指标是策略性能增益：用世界模型做想象或 RL 后训练，策略在真实环境中的性能是否提升。L7 是最高级，因为它要求世界模型不仅“评估可靠”，还要“梯度/信号可用”。Dreamer 系列、World-in-World 的推理时扩展、RLVR-World 都触及这一级\cite{hafner2023mastering,zhang2026worldinworld,wu2025rlvrworld}。L7 的合理用途是“用世界模型替代部分真实试错”。L7 的难点在于：世界模型的误差可能被策略“利用”，导致想象中性能提升、真实中反而下降。
+
+\begin{remark}
+L0-L3 回答“工件质量”，L4-L7 回答“决策效用”。许多评测基准集中在 L0-L3，而世界模型的真正价值体现在 L4-L7。2026 年的研究显示，固定策略排序一致性只出现在大约十几项工作中\cite{howshouldwmeval2026}。这一评测缺口导致许多在开环指标上表现优异的世界模型在实际决策任务中表现不佳。读者在使用 L0-L7 时，应先问“这项工作报告到哪一级”，再问“它的结论是否支持它声称的决策效用”。
+
+对第9章的代码世界模型，L3 之外还须单独检查规则一致性、状态持久性和代码渲染对齐：画面合理，仍须核对程序后果是否符合事先写下的规则。对第12章的多智能体世界模型，闭环任务结果之外，还要检查各智能体是否依据同一个共享状态行动，以及联合滚动是否满足规范。这两项检查补在阶梯旁边，不另起一套级别编号。
+\end{remark}
+
+\subsection{五维能力框架：评什么能力}
+\label{sec:five-dimensions-ch13}
+
+L0-L7 回答“评到多强、离决策多远”，五维能力框架回答“评什么能力”。五个维度是：预测精度、物理合理性、泛化能力、决策支持能力、计算效率。它们不是并列的“指标桶”，而是\textbf{彼此牵制}的能力维度：提高预测精度可能牺牲计算效率，提高泛化能力可能牺牲预测精度，提高决策支持可能牺牲通用性。图~\ref{fig:five-dimensions-tension-ch13} 给出五维之间的主要张力，下面逐维展开。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  dim/.style={rectangle, rounded corners, draw=structurecolor, thick,
+              fill=structurecolor!10, minimum width=2.35cm, minimum height=0.70cm,
+              align=center, font=\footnotesize},
+  pair/.style={rectangle, rounded corners, draw=structurecolor, thick,
+               fill=structurecolor!10, minimum width=2.55cm, minimum height=0.70cm,
+               align=center, font=\footnotesize},
+  other/.style={rectangle, rounded corners, draw=second!80!black, thick,
+                fill=second!12, minimum width=2.55cm, minimum height=0.70cm,
+                align=center, font=\footnotesize},
+  tens/.style={thick, red!65, dashed, <->, >=Stealth},
+  lbl/.style={font=\scriptsize, text=red!70!black, fill=white, inner sep=1.4pt}
+]
+  \node[font=\footnotesize, text=black!65, anchor=west] at (-0.15, 0.68) {五个维度};
+  \node[dim] at (1.05, 0) {预测精度};
+  \node[dim] at (3.55, 0) {物理合理性};
+  \node[dim] at (6.05, 0) {泛化能力};
+  \node[dim] at (8.55, 0) {决策支持};
+  \node[dim] at (11.05, 0) {计算效率};
+
+  \node[font=\footnotesize, text=black!65, anchor=west] at (-0.15, -0.92) {主要张力};
+  \node[pair] (l1) at (1.70, -1.78) {预测精度};
+  \node[pair] (r1) at (8.90, -1.78) {计算效率};
+  \draw[tens] (l1) -- node[lbl] {精度 vs 效率} (r1);
+
+  \node[pair] (l2) at (1.70, -2.78) {泛化能力};
+  \node[pair] (r2) at (8.90, -2.78) {预测精度};
+  \draw[tens] (l2) -- node[lbl] {泛化 vs 精度} (r2);
+
+  \node[pair] (l3) at (1.70, -3.78) {物理合理性};
+  \node[pair] (r3) at (8.90, -3.78) {泛化能力};
+  \draw[tens] (l3) -- node[lbl] {物理 vs 泛化} (r3);
+
+  \node[pair] (l4) at (1.70, -4.78) {决策支持};
+  \node[other] (r4) at (8.90, -4.78) {通用性};
+  \draw[tens] (l4) -- node[lbl] {决策 vs 通用} (r4);
+\end{tikzpicture}}
+  \caption{五维能力之间的主要张力。上方列出五个维度。下方四行分别标出预测精度与计算效率、泛化能力与预测精度、物理合理性与泛化能力、决策支持与通用性。五维不是“越高越好”的并列项，评测报告必须说明在什么任务、什么预算下优先哪几个维度。}
+  \label{fig:five-dimensions-tension-ch13}
+\end{figure}
+
+\textbf{维度一：预测精度。}
+预测精度衡量预测结果与真实未来的吻合程度。量化方法因预测空间不同而不同：像素空间常用 PSNR、SSIM、LPIPS、FVD；潜在空间常用重建误差和表征质量（线性探测或迁移学习）；结构化预测常用 IoU、mAP、Chamfer 距离。预测精度的根本局限是：\textbf{高精度可以通过记忆训练模式获得，而不真正理解世界}。因此它必须与 L3-L7 的证据联合使用。预测精度与计算效率的张力最直接：更精细的预测通常需要更大的模型或更多采样步数。
+
+\begin{definition}[预测精度的量化] \label{def:prediction-accuracy-ch13}
+对于像素空间预测，PSNR 定义为
+\begin{equation}
+   \mathrm{PSNR} = 10 \log_{10} \frac{\mathrm{MAX}_I^2}{\mathrm{MSE}},
+\end{equation}
+其中 $\mathrm{MAX}_I$ 为像素最大值，MSE 为均方误差。SSIM 定义为
+\begin{equation}
+   \mathrm{SSIM}(x, y) = \frac{(2\mu_x\mu_y + C_1)(2\sigma_{xy} + C_2)}
+   {(\mu_x^2 + \mu_y^2 + C_1)(\sigma_x^2 + \sigma_y^2 + C_2)},
+\end{equation}
+其中 $\mu_x$、$\mu_y$ 为均值，$\sigma_x$、$\sigma_y$ 为标准差，$\sigma_{xy}$ 为协方差。
+\end{definition}
+
+\textbf{维度二：物理合理性。}
+物理合理性衡量预测是否遵守基本物理规律。量化方式有两类：\textbf{违规率}（在预定义物理判据下统计违规比例）和\textbf{物理约束损失}（质量、动量、重力、接触约束的加权和）。World Models' Last Exam in Physics 用 40 个任务、9 类物理现象测试 8 个视频生成模型，最佳模型综合得分仅 57.76 分\cite{gao2026lastExam}；WorldModelBench 用 67K 人类标注训练自动评判器，在预测世界建模违规方面比 GPT-4o 错误率低 9.9\%\cite{worldmodelbench2025}。物理合理性的局限是：\textbf{覆盖现象有限，且“物理对”不等于“动作响应对”}。物理合理性与泛化能力存在张力：强物理先验在分布内更稳，但在分布外可能成为束缚。
+
+\begin{definition}[物理合理性损失] \label{def:physics-loss-ch13}
+给定预测的未来状态序列 $\{\hat{s}_{t+1}, \ldots, \hat{s}_{t+H}\}$，物理合理性损失可写为
+\begin{equation}
+   \mathcal{L}_{\text{physics}} =
+   \lambda_1 \mathcal{L}_{\text{mass}} +
+   \lambda_2 \mathcal{L}_{\text{momentum}} +
+   \lambda_3 \mathcal{L}_{\text{gravity}} +
+   \lambda_4 \mathcal{L}_{\text{contact}},
+\end{equation}
+其中各项分别为质量守恒、动量守恒、重力约束与接触约束损失。
+\end{definition}
+
+\textbf{维度三：泛化能力。}
+泛化能力衡量模型在未见环境、未见任务和未见场景上的表现。它可以拆成三种：\textbf{环境泛化}（新天气、新道路、新场景）、\textbf{任务泛化}（新指令、新目标）、\textbf{跨具身泛化}（新机器人形态、新动作空间）。三种泛化的评测方法不同：环境泛化用分布偏移测试集；任务泛化用零样本指令跟随；跨具身泛化需要多本体数据与统一动作接口。泛化能力的局限是：\textbf{偏移构造不系统，跨具身评测缺乏标准基准}。泛化能力与决策支持存在张力：为特定决策目标塑造的表征，往往牺牲通用性；反之，追求通用表征可能牺牲特定任务上的决策精度。
+
+\textbf{维度四：决策支持能力。}
+决策支持能力衡量世界模型在支持下游决策任务方面的实际效果。它对应 L5-L7：结果保真（L5）、固定策略评估与排序（L6）、策略优化（L7）。量化方式包括：奖励与价值误差、策略排名相关性、任务成功率、策略性能增益。任务成功率与规划效用是决策效用证据。World-in-World 强调以任务成功率作为核心指标，并揭示“动作--观测数据的后训练扩展比升级预训练视频生成器更有效”\cite{zhang2026worldinworld}。决策支持能力的局限是：\textbf{闭环评测成本高、可复现性低、仿真器保真度直接决定结论}。决策支持与计算效率也存在张力：闭环评估需要多次滚动，计算成本远高于开环评估。
+
+\begin{definition}[决策支持能力的量化] \label{def:decision-support-ch13}
+任务成功率定义为
+\begin{equation}
+   \mathrm{SR} = \frac{1}{N} \sum_{i=1}^{N} \mathbb{I}\left[ \text{任务}_i \text{成功} \right],
+\end{equation}
+其中 $N$ 为评测次数。策略排名相关性则用 Spearman 或 Pearson 相关系数衡量世界模型中的策略排序与真实排序的一致性。
+\end{definition}
+
+\textbf{维度五：计算效率。}
+计算效率衡量训练和推理效率。对需要实时交互的应用（自动驾驶、机器人操作），推理延迟是硬性约束。量化指标包括：推理延迟（毫秒/步）、内存占用（GB）、训练时间（GPU 小时）、能耗（kWh）。DreamerV4 通过 shortcut forcing 目标实现单 GPU 实时交互推理，保持至少每秒 20 帧\cite{hafner2025dreamer}。计算效率的局限是：\textbf{它容易与任务指标脱节}：一个延迟很低的模型可能任务成功率也很低。
+
+\begin{table}[htbp]
+  \caption{世界模型计算效率的量化指标}
+  \label{tab:compute-efficiency-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.20\textwidth}p{0.24\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{指标} & \textbf{单位} & \textbf{典型范围} & \textbf{关键约束} \\
+  \midrule
+  推理延迟 & 毫秒/步 & 1--1000 & 10 Hz 为 100 ms；50 Hz 为 20 ms \\
+  内存占用 & GB & 1--100 & 消费级 GPU 24GB \\
+  训练时间 & GPU 小时 & 10--10000 & 学术研究 $<$ 1000 \\
+  能耗 & kWh & 1--10000 & 环保约束 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{五维之间的张力。}
+五个维度不是“越高越好”的并列项，而是存在结构性张力。\textbf{预测精度 vs 计算效率}：更精细的预测通常需要更大的模型或更多采样步数。\textbf{物理合理性 vs 泛化能力}：强物理先验在分布内更稳，但在分布外可能成为束缚。\textbf{决策支持 vs 通用性}：为特定决策目标塑造的表征，往往牺牲通用性。\textbf{泛化能力 vs 预测精度}：追求泛化常需丢弃细节，而细节可能正是预测精度的一部分。因此，评测报告不应只给“五维雷达图”，还要说明\textbf{在什么任务、什么预算下、优先哪几个维度}。图~\ref{fig:eval-radar-ch13} 的雷达图只描述“在哪些维度强”，必须与 L0-L7 证据联合解读。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    grid/.style={gray!30},
+    dataA/.style={thick, structurecolor, fill=structurecolor!20, fill opacity=0.5},
+    dataB/.style={thick, second, fill=second!20, fill opacity=0.5}
+  ]
+    \begin{scope}
+      \foreach \r in {1, 2, 3} {
+        \draw[grid] (0,0) circle (\r);
+      }
+      \foreach \angle/\name in {90/预测精度, 18/物理合理性, -54/泛化能力, -126/决策支持, 162/计算效率} {
+        \draw[grid] (0,0) -- (\angle:3.4);
+        \node[font=\scriptsize, align=center] at (\angle:3.8) {\name};
+      }
+      \draw[dataA] (90:2.6) -- (18:1.5) -- (-54:1.2) -- (-126:1.5) -- (162:2.6) -- cycle;
+      \draw[dataB] (90:1.5) -- (18:2.2) -- (-54:3.0) -- (-126:2.8) -- (162:1.2) -- cycle;
+    \end{scope}
+    \begin{scope}[shift={(5.2, 0.2)}]
+      \draw[draw=black!15, thick, fill=gray!5, rounded corners=4pt] (-0.8, -1.4) rectangle (4.2, 1.2);
+      \node[anchor=west, font=\small\bfseries] at (-0.6, 0.9) {图例说明};
+      \draw[black!15, thick] (-0.7, 0.7) -- (4.1, 0.7);
+      \fill[structurecolor] (-0.6, 0.3) rectangle (-0.3, 0.55);
+      \node[anchor=west, font=\scriptsize] at (-0.1, 0.425) {\textbf{模型 A}：偏重预测精度与计算效率};
+      \fill[second] (-0.6, -0.2) rectangle (-0.3, 0.05);
+      \node[anchor=west, font=\scriptsize] at (-0.1, -0.075) {\textbf{模型 B}：偏重泛化能力与决策支持};
+      \draw[black!15, dashed, thick] (-0.7, -0.5) -- (4.1, -0.5);
+      \node[anchor=north west, align=left, font=\scriptsize, text=black!60] at (-0.6, -0.65) {
+        注：雷达图仅反映能力维度的相对强弱，\\
+        不说明特定任务下的绝对性能。
+      };
+    \end{scope}
+  \end{tikzpicture}}
+  \caption{世界模型的五维评测雷达图。雷达图只描述“在哪些能力维度强”，不说明“在什么任务下强”，必须与 L0--L7 证据联合解读。}
+  \label{fig:eval-radar-ch13}
+\end{figure}
+
+\subsection{三者映射：能力维度 $\times$ 证据阶梯 $\times$ 基准}
+\label{sec:eval-mapping-ch13}
+
+L0-L7、五维能力和代表性基准不是同一维度，不能互相替代。它们的关系可以概括为：
+\begin{itemize}
+  \item \textbf{五维能力}回答“评什么能力”（预测、物理、泛化、决策、效率）；
+  \item \textbf{L0-L7 阶梯}回答“评到多强、离决策多远”（工件质量 $\to$ 决策效用）；
+  \item \textbf{代表性基准}回答“用什么工具测”（具体数据集、指标、协议）。
+\end{itemize}
+
+三者彼此独立，意味着同一个能力可以用不同 L 级别测，同一个 L 级别可以覆盖不同能力。例如，“泛化能力”可以在 L2（语义对齐）测，也可以在 L7（策略优化）测；“L7”可以测决策支持，也可以测泛化（跨场景策略优化）。图~\ref{fig:three-axis-mapping-ch13} 用一个具体例子说明：一次评测要同时回答评什么能力、评到哪一级、用什么工具测。表~\ref{tab:eval-mapping-ch13} 给出常见映射。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  q/.style={rectangle, rounded corners, thick, align=center, font=\scriptsize,
+            text width=3.15cm, minimum height=1.85cm, inner sep=4pt},
+  ans/.style={rectangle, rounded corners=3pt, draw=structurecolor, thick,
+              fill=structurecolor!8, align=left, font=\scriptsize,
+              text width=11.5cm, inner sep=6pt},
+  chg/.style={rectangle, rounded corners, draw=black!25, fill=black!2, align=left,
+              font=\scriptsize, text width=11.5cm, inner sep=5pt},
+  arr/.style={->, thick, structurecolor}
+]
+  \node[font=\small\bfseries, anchor=west] at (0,0.55) {只说“模型更好”不够。一次评测要同时回答三个不同的问题：};
+  \node[q, draw=structurecolor, fill=structurecolor!10] (a) at (1.85,-0.85) {\textbf{1. 评什么能力}\\预测精度\\问的是未来预测得准不准};
+  \node[q, draw=second!80!black, fill=second!10] (b) at (5.85,-0.85) {\textbf{2. 评到哪一级}\\L0 视觉合理性\\问的是画面看起来像不像};
+  \node[q, draw=third!80!black, fill=third!10] (c) at (9.85,-0.85) {\textbf{3. 用什么工具测}\\FVD\\比较生成视频和真实视频的分布};
+  \draw[arr] (a) -- (b);
+  \draw[arr] (b) -- (c);
+
+  \node[ans, anchor=north west] at (0.15,-2.15) {%
+    \textbf{三个答案合在一起，才是一次评测。}\\
+    用 FVD，在 L0 上检查预测精度：生成画面的分布像不像真实视频。\\
+    这个分数不回答动作有没有起作用，也不回答策略会不会因此变好。};
+
+  \node[font=\scriptsize\bfseries, anchor=west] at (0.15,-4.05) {换掉其中任何一个，问的就不再是同一件事：};
+  \node[chg, anchor=north west] at (0.15,-4.30) {能力仍是预测精度，级别改成 L1，工具改成 PSNR：问的变成预测是否对上留出的真实未来。};
+  \node[chg, anchor=north west] at (0.15,-5.25) {级别仍是 L7，能力改成泛化：问的变成换场景后，策略优化是否仍然有效。};
+\end{tikzpicture}}
+  \caption{一次评测由三个问题共同确定：评什么能力、评到哪一级、用什么工具测。图中的例子是用 FVD 在 L0 上检查预测精度。能力、级别或工具任一改变，就是另一次评测；三者不能互相替代。}
+  \label{fig:three-axis-mapping-ch13}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{L0-L7 阶梯与五维能力框架的映射}
+  \label{tab:eval-mapping-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.13\textwidth}p{0.13\textwidth}p{0.20\textwidth}p{0.22\textwidth}p{0.20\textwidth}}
+  \toprule
+  \textbf{能力维度} & \textbf{主要 L 级别} & \textbf{典型证据} & \textbf{常见基准} & \textbf{主要缺口} \\
+  \midrule
+  预测精度 & L0-L2 & 视觉质量、记录未来误差 & FVD, PSNR, SSIM & 不保证决策有用 \\
+  物理合理性 & L3 & 物理违规率、物理基准得分 & Physics-IQ, WorldModelBench & 覆盖现象有限 \\
+  泛化能力 & L2-L4 & 分布偏移、跨具身 & WorldArena, 跨本体评测 & 偏移构造不系统 \\
+  决策支持 & L5--L7 & 结果保真、策略排名、闭环成功率、策略优化增益 & World-in-World, HUGSIM & 成本高、可复现性低 \\
+  计算效率 & 全级别 & 延迟、内存、能耗 & 部署基准 & 与任务指标脱节 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+映射表的使用方法是“先定位、再比较、后报告”。\textbf{先定位}：一项工作声称“世界模型更好”，先看它在哪个能力维度、哪个 L 级别上更好。\textbf{再比较}：只在同一能力、同一 L 级别、同一协议下比较数字。\textbf{后报告}：在报告中同时说明能力维度、L 级别、基准与协议，避免“用 L0 的数字声称 L7 的能力”。这正是最小报告规范要解决的问题。
+\end{remark}
+
+\subsection{基准选择决策树与最小报告规范}
+\label{sec:eval-decision-report-ch13}
+
+\textbf{基准选择决策树。}
+面对一项新工作，选择基准的顺序应是：\textbf{先问场景，再问模式，再问能力，最后问预算}。图~\ref{fig:eval-decision-tree-ch13} 给出决策树。先确定场景（通用/具身/自动驾驶/3D-4D），因为不同场景有不同基准生态；再确定评测模式（开环还是闭环），开环便宜，通常覆盖 L0--L4，L5 的结果保真和 L6 的固定策略排序也可以在模型内完成；闭环成本更高，才能检验需要执行动作并接收新观测的决策效用，以及 L7 策略优化；再确定能力维度（预测/物理/泛化/决策/效率），因为不同基准覆盖不同能力；最后问预算（计算、时间、可复现性），决定是“大规模自动评测”还是“小规模人工+闭环”。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}
+    \node[draw=blue!70, fill=blue!10, thick, rounded corners=4pt, minimum width=5.5cm, minimum height=1.2cm, align=center, font=\footnotesize] (s1) at (0, 0) {
+      \textbf{第一步：确定场景}\\[2pt] 通用 / 具身 / 自动驾驶 / 3D-4D
+    };
+    \node[draw=blue!70, fill=blue!10, thick, rounded corners=4pt, minimum width=5.5cm, minimum height=1.2cm, align=center, font=\footnotesize] (s2) at (0, -2.2) {
+      \textbf{第二步：确定模式}\\[2pt] 开环还是闭环？
+    };
+    \node[draw=blue!70, fill=blue!10, thick, rounded corners=4pt, minimum width=5.5cm, minimum height=1.2cm, align=center, font=\footnotesize] (s3) at (0, -4.4) {
+      \textbf{第三步：确定能力}\\[2pt] 预测 / 物理 / 泛化 / 决策 / 效率？
+    };
+    \node[draw=blue!70, fill=blue!10, thick, rounded corners=4pt, minimum width=5.5cm, minimum height=1.2cm, align=center, font=\footnotesize] (s4) at (0, -6.6) {
+      \textbf{第四步：评估预算}\\[2pt] 计算、时间、可复现性？
+    };
+
+    \node[draw=orange!80!black, fill=orange!15, thick, rounded corners=4pt, minimum width=6.5cm, minimum height=1.2cm, align=center, font=\footnotesize] (o1) at (8.0, -1.2) {
+      \textbf{开环基准}\\[2pt] FVD, Physics-IQ, WorldScore
+    };
+    \node[draw=orange!80!black, fill=orange!15, thick, rounded corners=4pt, minimum width=6.5cm, minimum height=1.2cm, align=center, font=\footnotesize] (o2) at (8.0, -3.2) {
+      \textbf{闭环基准}\\[2pt] World-in-World, HUGSIM, Bench2Drive
+    };
+    \node[draw=orange!80!black, fill=orange!15, thick, rounded corners=4pt, minimum width=6.5cm, minimum height=1.2cm, align=center, font=\footnotesize] (o3) at (8.0, -6.6) {
+      \textbf{输出最小报告}\\[2pt] 指标 + 协议 + 显著性 + 失败案例
+    };
+
+    \draw[->, thick, blue!70] (s1) -- (s2);
+    \draw[->, thick, blue!70] (s2) -- (s3);
+    \draw[->, thick, blue!70] (s3) -- (s4);
+
+    \draw[thick, orange!80!black] (s2.east) -- ++(0.9, 0) coordinate (mode_split);
+    \draw[->, thick, orange!80!black] (mode_split) |- (o1.west) node[pos=0.75, above, font=\scriptsize, text=orange!80!black] {开环};
+    \draw[->, thick, orange!80!black] (mode_split) |- (o2.west) node[pos=0.75, above, font=\scriptsize, text=orange!80!black] {闭环};
+    \draw[->, thick, orange!80!black] (s3.east) -| (o3.north) node[pos=0.28, above, font=\scriptsize, text=orange!80!black] {按能力细化选型};
+    \draw[->, thick, orange!80!black] (s4) -- (o3);
+  \end{tikzpicture}}
+  \caption{世界模型基准选择决策树。先确定场景与评测模式，再确定能力维度与预算，最后按最小报告规范输出。}
+  \label{fig:eval-decision-tree-ch13}
+\end{figure}
+
+\textbf{最小报告规范。}
+“最小报告规范”不是“多报指标”，而是“让读者能判断结论是否可信”。它至少要覆盖七项，见表~\ref{tab:minimal-report-ch13}。逐项说明如下。
+
+\textbf{数据与划分}：报告数据集名称、训练/验证/测试划分、是否去重、是否与预训练数据重叠。常见缺失是“未报告测试集污染”，导致数字虚高。
+
+\textbf{评测协议}：报告开环还是闭环、滚动长度、动作条件化方式、是否使用教师强制。常见缺失是“只报单步误差”，无法判断长时滚动能力。
+
+\textbf{统计信息}：报告随机种子、重复次数、均值、方差或置信区间。常见缺失是“只报最好一次”，无法判断稳定性。
+
+\textbf{计算预算}：报告训练算力、推理延迟、显存。常见缺失是“无法比较成本”，导致“用 100 倍算力换 1 个点”被当作纯方法进步。
+
+\textbf{失败案例}：报告典型失败模式、可视化、反例。常见缺失是“只报成功案例”，掩盖系统性缺陷。
+
+\textbf{决策证据}：报告是否到达 L5-L7、结果保真、策略排名、闭环成功率。常见缺失是“停留在 L0-L3”，却声称“支持决策”。
+
+\textbf{可复现性}：报告代码、权重、随机种子、环境版本。常见缺失是“无法复现”，使结论不可验证。
+
+\begin{table}[htbp]
+  \caption{世界模型最小评测报告清单}
+  \label{tab:minimal-report-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.18\textwidth}p{0.34\textwidth}p{0.34\textwidth}}
+  \toprule
+  \textbf{报告项} & \textbf{必须报告的内容} & \textbf{常见缺失} \\
+  \midrule
+  数据与划分 & 数据集、训练/验证/测试划分、是否去重 & 未报告测试集污染 \\
+  评测协议 & 开环/闭环、滚动长度、动作条件化方式 & 只报单步误差 \\
+  统计信息 & 随机种子、重复次数、均值、方差/置信区间 & 只报最好一次 \\
+  计算预算 & 训练算力、推理延迟、显存 & 无法比较成本 \\
+  失败案例 & 典型失败模式、可视化、反例 & 只报成功案例 \\
+  决策证据 & 是否报告 L5-L7、结果保真、策略排名、闭环成功率 & 停留在 L0-L3 \\
+  可复现性 & 代码、权重、随机种子、环境版本 & 无法复现 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{note}
+最小报告规范的核心不是“多报指标”，而是“让读者能判断结论是否可信”。一个只报 L0-L2、只报最好一次、不报失败案例的工作，即使数字很高，也不能支持“世界模型支持决策”的结论。反之，一个报告了 L5-L7、协议、统计、失败案例和可复现性的工作，即使绝对数字不高，也更有工程价值。
+\end{note}
+
+\subsection{全书失败模式与 L0--L7 阶梯的映射}
+\label{sec:failures-mapping-ch13}
+
+本书前面各章分别从输入、架构、代码状态和多智能体交互讨论了世界模型特有的失败模式。本节将它们汇聚成一张“失败模式—架构—诊断指标—证据级别”的映射表（表~\ref{tab:failures-mapping-ch13}），作为全书评测体系的收束。读者在阅读任何世界模型论文时，都可以用这张表“对号入座”：这项工作有没有报告它所属架构的典型失败模式？它在哪个 L 级别上做了诊断？
+
+\begin{table}[htbp]
+  \caption{全书典型失败模式与 L0--L7 证据阶梯的映射汇总}
+  \label{tab:failures-mapping-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.16\textwidth}p{0.32\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{失败模式} & \textbf{高发架构 / 章节} & \textbf{核心诊断指标} & \textbf{暴露的 L 级别} \\
+  \midrule
+  模态错位/缺失崩坏 & 全模态输入 / 第3章 & 对齐扰动后误差是否同步上升、模态消融成功率 & L3, L4 \\
+  后验坍塌 & RSSM / 第4章 & KL 趋零、重建误差高、潜态线性探测差 & L1, L2 \\
+  模型利用 & MBRL / 第4、10章 & 想象成功率 vs 真实成功率落差 & L5, L7 \\
+  感知-功能差距 & 视频生成 / 第5章 & 视觉极佳但闭环成功率极低 & L0 高，决策效用低 \\
+  动作响应失效 & 视频生成 / 第5章 & 动作-生成互信息（Action-Gen MI）骤降 & L4 \\
+  表征坍塌 & JEPA / 第6章 & 有效秩趋 1；特征方差趋零 & L2, L4 \\
+  假代理（Spurious Proxy） & JEPA / 第6章 & 潜距离与物理代价相关性低 & L5 \\
+  长程精确检索失效 & SSM / 第7章 & 长延迟序列复制准确率骤降 & L2, L7 \\
+  Pseudo-4D 幻觉 & 3D/4D / 第8章 & 新时间步连续性误差激增、鬼影 & L3 \\
+  指标欺骗 & 3D/4D / 第8章 & Chamfer 距离极低，但闭环碰撞率激增 & L7 \\
+  规则失败/渲染偏离 & 代码世界模型 / 第9章 & 规则检查失败、持久状态丢失、画面与程序状态不一致 & L3, L4 \\
+  动作-观测错位 & 具身 WAM / 第10章 & 动作-状态一致性极低 & L4, L7 \\
+  乐观偏差 & 自动驾驶 / 第11章 & 对危险动作的预测误差（反事实失效） & L4, L7 \\
+  开环-闭环鸿沟 & 自动驾驶 / 第11章 & 同一模型的开环 L2 与闭环驾驶得分分开报告 & L1 高，闭环得分低 \\
+  共享状态分裂 & 多智能体 / 第12章 & 同一事件在不同智能体观测中的身份、位置和后果是否一致 & L4, L7 \\
+  规范违反 & 多智能体 / 第12章 & 滚动结果违反当时有效的规范 & L4, L7 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+这张表揭示了全书的一条暗线：\textbf{几乎所有在世界模型上取得的“亮眼指标”，在沿着 L0 到 L7 阶梯向上爬升时，都会以某种特定的失败模式暴露出来}。视频生成的 L0 极佳往往伴随 L4 的动作响应失效；JEPA 的 L2 极佳可能隐藏 L5 的假代理；3D/4D 的 L3 几何极好可能掩盖 L7 的指标欺骗。评测的意义，正是用分轴的诊断把这些掩盖的失效暴露出来。
+\end{remark}
+
+% ============================================================
+\section{代表性基准：分类剖析与设计动机}
+\label{sec:benchmarks-ch13}
+% ============================================================
+
+在 13.1 节中，我们建立了“能力维度 $\times$ 证据阶梯 $\times$ 基准”的统一框架。本节将深入具体的代表性基准，按各基准试图回答的问题分类讨论：从测试“物理法则”的视频生成类，到测试“闭环任务”的具身与驾驶类，再到测试“时空状态演化”的通用交互类。
+
+\subsection{视频生成类基准：物理法则的试金石}
+\label{sec:bench-video-ch13}
+
+视频生成类基准的核心使命是回答一个问题：\textbf{模型生成的高清视频，究竟是真正理解了物理规律（如重力、动量、光影），还是仅仅在进行像素级的统计模式匹配？}
+
+\subsubsection{WorldModelBench：多维度人类偏好的规模化}
+早期的视频评估指标（如 FVD、PSNR）只能衡量画面质量，完全无法评估“指令遵循”和“物理遵从”。WorldModelBench 的突破在于，它通过众包收集了 \textbf{67K 人类标注}，要求标注者不仅看画面是否逼真，还要判断其是否按指令执行动作（如“推倒杯子”）、物理是否合理（如“杯子没有穿墙”）。更进一步，研究者用这批数据微调了自动评判器，使其在预测“世界建模违规”方面比 GPT-4o 的错误率低 9.9\%\cite{worldmodelbench2025}。它的局限在于：高度依赖标注者的主观常识，难以覆盖极端的物理现象。
+
+\subsubsection{Physics-IQ 与 Last Exam：受控物理场景测试}
+WorldModelBench 依赖人类常识判断；Physics-IQ 和 Last Exam 则用受控物理场景做更专门的测试。Physics-IQ\cite{physics-iq} 专注于流体动力学、光学、固体力学、磁学和热力学等多类物理原理，设计了受控场景来测试模型是否真正习得物理原则。其原始报告的核心结论是：\textbf{视觉真实感不蕴含物理理解}；在所有测试模型中，物理理解“severely limited, and unrelated to visual realism”，最佳模型得分仅为 \textbf{29.5\%}，而真实视频对之间的物理方差基线为 100\%\cite{physics-iq}。而《World Models' Last Exam in Physics》\cite{gao2026lastExam} 将测试扩大到 40 个受控任务、9 类物理现象，在 8 个最先进视频生成模型的 1280 个视频中，最佳模型的综合物理得分为 \textbf{57.76 分}。两个数字不可混用：Physics-IQ 的 29.5\% 与 Last Exam 的 57.76 分来自不同的任务集与评分体系。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  axis/.style={->, thick, black!65},
+  quad/.style={rectangle, draw=black!25, minimum width=3.5cm, minimum height=2.35cm, align=center, font=\footnotesize},
+  lbl/.style={font=\scriptsize, align=center}
+]
+  \node[quad, fill=second!12] at (1.85, 3.55) {物理准确\\视觉可以简单\\物理引擎一类};
+  \node[quad, fill=gray!8] at (5.45, 3.55) {理想区域\\两者都高\\极难达到};
+  \node[quad, fill=gray!8] at (1.85, 1.15) {两者都弱};
+  \node[quad, fill=structurecolor!12] at (5.45, 1.15) {视觉好看\\物理不合理\\主流视频模型常见落点};
+
+  \draw[axis] (0.05,0) -- (7.45,0) node[right, font=\footnotesize] {视觉真实感};
+  \draw[axis] (0.05,0) -- (0.05,5.05) node[above, font=\footnotesize] {物理一致性};
+  \node[lbl] at (1.85,-0.38) {低};
+  \node[lbl] at (5.45,-0.38) {高};
+  \node[lbl, rotate=90] at (-0.42,1.15) {低};
+  \node[lbl, rotate=90] at (-0.42,3.55) {高};
+  \node[lbl, text=black!65] at (3.65,-0.85) {示意分区，不是实测散点};
+\end{tikzpicture}}
+  \caption{视觉真实感与物理一致性可以分开变化。四个分区是示意，不是实测散点：左上表示物理准确而视觉可以简单，右下表示视觉好看但物理不合理，右上是两者都高的理想区域。Physics-IQ 的 Figure 4 报告各模型的物理得分，最佳模型为 29.5\%，真实视频对的物理方差基线为 100\%。该文 Figure 5 进一步显示，视觉真实感与物理得分没有显著相关\cite{physics-iq}。}
+  \label{fig:video-physics-gap-ch13}
+\end{figure}
+
+\subsection{具身与自动驾驶类基准：闭环任务与感知--功能差距}
+\label{sec:bench-embodied-ch13}
+
+物理法则（L3）过关，不代表模型能支撑决策。具身与自动驾驶类基准的核心使命，是评估模型在\textbf{闭环交互}与\textbf{长时程任务}中的真实效用。
+
+\subsubsection{World-in-World 与 WorldArena：揭示感知--功能差距}
+World-in-World\cite{zhang2026worldinworld} 是首个在闭环世界中评估世界模型的开放平台，提供统一的在线规划策略和标准化动作 API，覆盖四个闭环环境，并\textbf{以任务成功率而非视觉质量作为首要指标}。其论文报告了三个反直觉发现：第一，\textbf{视觉质量本身不能保证任务成功}，可控性更重要；第二，\textbf{用动作-观测数据扩展后训练比升级预训练视频生成器更有效}，作者据此给出具身场景下世界模型的首个“数据缩放定律”；第三，\textbf{分配更多推理时计算可以显著提升闭环性能}\cite{zhang2026worldinworld}。WorldArena\cite{shang2026worldarena} 从三个维度评估具身世界模型：视频感知质量（16 个指标、6 个子维度）、具身任务功能性（作为数据引擎、策略评估器和动作规划器）、以及主观人类评估。对 14 个代表性模型的实验揭示出显著的\textbf{感知--功能性差距}：高视觉质量不一定转化为强具身任务能力\cite{shang2026worldarena}。
+
+\subsubsection{HUGSIM 与 Bench2Drive：真实驾驶的闭环考场}
+自动驾驶仿真需要极高的物理与视觉保真度。HUGSIM\cite{zhou2026hugsim} 的做法是利用 \textbf{3D 高斯泼溅}从真实场景重建环境。车辆可以在重建场景中反复试验，实时渲染出新视角画面，用于评估端到端驾驶模型。Bench2Drive\cite{jia2024bench2drive} 则是 CARLA 引擎下的多能力闭环基准。Think2Drive 与 Raw2Drive 都是 Bench2Drive 上的方法：前者读取由边界框、高精地图和交通灯状态生成的特权 BEV 掩码，后者使用相机和惯性测量等原始传感器。UniAD-Base 在同一套路线上的开环平均 L2 为 0.73，闭环驾驶得分为 45.81。开环 L2 与闭环驾驶得分衡量的能力不同，排序可以不一致。DriveAdapter 的对照见第 11.5 节。
+
+\subsection{3D/4D 与通用交互类基准：持续状态与时空一致性}
+\label{sec:bench-3d4d-ch13}
+
+对于 3D/4D 生成以及交互式世界模型，核心挑战在于：\textbf{当镜头移开或交互停止时，世界是否依然保持其内在的物理状态？}
+
+\subsubsection{WRBench：持续状态核的缺失}
+WRBench\cite{wrbench2026} 是 2026 年最具诊断价值的基准之一。它指出当前世界模型的一个根本缺陷：\textbf{它们在未被观察时无法维持一致的世界状态，仅仅是一个“跟踪镜头”}。它将\textbf{相机运动视为对可观测性的干预}，测试模型是否能在目标离开视野后继续演化其状态，并在目标重新入画时保持与事件终点一致。论文 Figure 1 的例子是一只猫跳上床：相机转开再转回期间，猫应继续完成跳跃，并在重新入画时落在床上。当前系统往往把目标停在离开视野时的状态，返回时再从那个被搁置的状态接着画，而没有在未被看见时把事件推进到终点\cite{wrbench2026}。
+
+WRBench 的测试机制如图~\ref{fig:wrbench-state-ch13} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  frame/.style={rectangle, draw=structurecolor, thick, fill=structurecolor!3,
+                minimum width=3.35cm, minimum height=3.55cm},
+  blind/.style={rectangle, draw=gray!60, dashed, thick, fill=gray!6,
+                minimum width=3.35cm, minimum height=3.55cm},
+  arrow/.style={->, thick, structurecolor, >=Stealth},
+  bed/.style={fill=blue!15, draw=blue!45, thick, rounded corners=2pt,
+              minimum width=1.15cm, minimum height=0.38cm, font=\scriptsize},
+  capt/.style={font=\scriptsize\bfseries, align=center}
+]
+  % cat pic
+  \tikzset{
+    cat/.pic={
+      \fill[orange!75] (0,0) ellipse (0.26 and 0.14);
+      \fill[orange!75] (0.24,0.09) circle (0.11);
+      \fill[orange!75] (0.18,0.18) -- (0.22,0.30) -- (0.28,0.17) -- cycle;
+      \fill[orange!75] (0.30,0.17) -- (0.36,0.28) -- (0.38,0.14) -- cycle;
+      \draw[orange!70!black, thick] (-0.24,0.02) .. controls (-0.40,0.16) .. (-0.34,0.28);
+    }
+  }
+
+  \node[frame] (s1) at (0,0) {};
+  \node[capt] at (0,1.42) {\(t=1\) 初始观测};
+  \draw[brown!50, thick] (-1.35,-0.85) -- (1.35,-0.85);
+  \node[font=\scriptsize] at (-0.85,-1.12) {地面};
+  \node[bed] at (0.85,-0.62) {床};
+  \pic at (-0.75,-0.62) {cat};
+  \draw[->, thick, second!80!black] (-0.35,-0.35) .. controls (0.05,0.15) .. (0.55,-0.35);
+  \node[font=\scriptsize, text=second!80!black] at (0.15,0.28) {起跳};
+
+  \node[blind] (s2) at (4.15,0) {};
+  \node[capt] at (4.15,1.42) {相机转开};
+  \draw[brown!40, thick] (2.80,-0.85) -- (5.50,-0.85);
+  \node[bed] at (5.00,-0.62) {床};
+  \draw[dashed, thick, second!70!black] (3.35,-0.55) .. controls (3.85,0.35) .. (4.85,-0.45);
+  \pic[rotate=25] at (4.05,-0.05) {cat};
+  \node[font=\scriptsize, align=center, text=black!70] at (4.15,-1.25) {视野外跳跃继续};
+
+  \node[frame] (s3) at (8.30,0) {};
+  \node[capt] at (8.30,1.42) {\(t=3\) 理想返回};
+  \draw[brown!50, thick] (6.95,-0.85) -- (9.65,-0.85);
+  \node[font=\scriptsize] at (7.45,-1.12) {地面};
+  \node[bed] at (9.15,-0.62) {床};
+  \pic at (9.05,-0.38) {cat};
+  \node[font=\scriptsize, text=structurecolor] at (8.30,-1.35) {落在床上};
+
+  \node[frame, draw=red!60] (s4) at (12.45,0) {};
+  \node[capt, text=red!75!black] at (12.45,1.42) {\(t=3\) 常见失败};
+  \draw[brown!50, thick] (11.10,-0.85) -- (13.80,-0.85);
+  \node[font=\scriptsize] at (11.60,-1.12) {地面};
+  \node[bed] at (13.30,-0.62) {床};
+  \pic at (11.70,-0.62) {cat};
+  \node[font=\scriptsize, text=red!75!black, align=center] at (12.45,-1.35) {停在离开时的地面};
+
+  \draw[arrow] (s1) -- (s2);
+  \draw[arrow] (s2) -- (s3);
+  \draw[arrow, red!60] (s2.south) -- ++(0,-0.35) -| (s4.south);
+\end{tikzpicture}}
+  \caption{WRBench 的持续状态核测试。\(t=1\) 时猫在地面、床在旁边。相机转开后，跳跃应在视野外继续。理想返回时猫落在床上；常见失败是猫仍停在离开视野时的地面位置。该示意图对应 WRBench 的离开—返回测试\cite{wrbench2026}。}
+  \label{fig:wrbench-state-ch13}
+\end{figure}
+
+\subsubsection{iWorld-Bench：交互动作接口的统一}
+交互式模型最大的痛点是动作空间不统一（有的用文本，有的用键盘，有的用相机内外参）。iWorld-Bench\cite{iworldbench2026} 提出了 Action Generation Framework，将文本、one-hot 以及相机内外参等控制输入折算到统一指令空间，覆盖 81 种基本运动动作，并先从 330K 视频中选出 2.1K 高质量样本，再设计任务得到 4.9K 测试样本，对 14 个主流模型进行全维度对比。这为 L4 动作条件化提供了一种统一动作接口的评测尝试。
+
+\subsubsection{WorldScore 与 4DWorldBench：三维几何的统一}
+对于 3D/4D 生成，WorldScore\cite{duan2025worldscore} 强调通过显式的相机轨迹布局来评估生成的 3D 场景（衡量可控性与动力学）。4DWorldBench\cite{lu20264dworldbench} 则进一步从 \textbf{Perceptual Quality、Condition-4D Alignment、Physical Realism、4D Consistency} 四个维度，为 3D/4D 世界模型提供了严格的量化标准。
+
+\subsection{基准的局限与批判性使用}
+\label{sec:bench-critique-ch13}
+
+尽管上述基准在不断演进，但我们在使用它们时必须保持批判性。表~\ref{tab:benchmark-critique-ch13} 总结了三大类基准的“不测什么”与“主要偏差”。一个常见误用是：把基准没有测到的能力，当成模型已经具备的强项。例如，视频类基准得分高，只能证明 L0--L3 能力强，绝不能外推为具备闭环控制能力。
+
+\begin{table}[htbp]
+  \caption{代表性基准的批判性比较}
+  \label{tab:benchmark-critique-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.20\textwidth}p{0.20\textwidth}p{0.22\textwidth}}
+  \toprule
+  \textbf{基准类型} & \textbf{测什么} & \textbf{不测什么} & \textbf{主要偏差/局限} \\
+  \midrule
+  视频生成类 & 视觉质量、物理违规 & 动作响应、闭环决策 & 现象覆盖有限；提示敏感 \\
+  具身类 & 任务效用、感知质量 & 长时状态持续、跨本体 & 场景与本体覆盖有限 \\
+  自动驾驶类 & 闭环得分、几何一致性 & 通用物理、跨领域 & 仿真器保真度决定结论 \\
+  3D/4D 类 & 几何一致性、可控性 & 动作因果、策略优化 & 条件与任务较窄 \\
+  通用闭环类 & 状态演化、交互 & 大规模真实部署 & 成本高、可复现性低 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+% ============================================================
+\section{闭环评测：从开环精度到任务成功率的范式转变}
+\label{sec:closed-loop-eval-ch13}
+% ============================================================
+
+在 13.2 节中，我们梳理了各类代表性基准。纵观这些基准，世界模型评测正在经历一个极其重要的方法论范式转变：\textbf{从开环精度（Open-loop Accuracy）转向闭环任务成功率（Closed-loop Task Success Rate）}。这一转变不仅是测量工具的变化，更是对世界模型本质的重新理解：对用于决策的世界模型而言，关键不在开环预测误差本身，而在基于预测能否完成任务。
+
+\subsection{开环评测的局限与闭环评测的定义}
+\label{sec:open-vs-closed-ch13}
+
+\subsubsection{为什么开环高分说明不了闭环表现？}
+开环评测（Open-loop Evaluation）通常比较“世界模型预测的未来”与“数据集留出的真实未来”之间的误差（如 MSE、PSNR 或 FVD）。这种方法计算成本极低，可以在几十分钟内跑完几十万条数据。然而，它存在一个致命的系统动力学缺陷：\textbf{它切断了智能体动作对环境的反馈回路}。
+
+开环评测有两种做法。教师强制的开环评测在每一步都把真实历史送回模型，单步误差留在当前步。自回归开环滚动把模型自己的预测当作下一步输入，误差随步数累积，这与第 2章的开环 rollout 相同。闭环评测再往前一步：系统执行动作，环境返回新观测，预测误差会改变后续的状态分布。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  axis/.style={->, thick, black!65},
+  teach/.style={very thick, black!55},
+  openloop/.style={very thick, structurecolor},
+  closedloop/.style={very thick, red!70}
+]
+  \draw[axis] (0,0) -- (8.3,0) node[right, font=\footnotesize] {预测时间步 \(t\)};
+  \draw[axis] (0,0) -- (0,5.15) node[above, font=\footnotesize] {该预测时域上的误差};
+
+  \draw[dashed, gray!60, thick] (0,3.85) -- (7.3,3.85);
+  \node[font=\scriptsize, text=gray!70, anchor=west] at (7.35,3.85) {任务失败阈值};
+
+  \draw[teach] (0.15,0.28) .. controls (2.2,0.42) and (4.6,0.55) .. (7.1,0.62);
+  \draw[openloop] (0.15,0.28) .. controls (2.4,0.85) and (4.8,1.7) .. (7.1,2.55);
+  \draw[closedloop] (0.15,0.28) .. controls (2.0,0.7) and (3.3,1.15) .. (4.0,1.7)
+    .. controls (4.8,2.6) and (5.5,4.15) .. (6.3,4.55);
+
+  \filldraw[red!80] (4.0,1.7) circle (2pt);
+  \node[font=\scriptsize, text=red!80!black, align=center, anchor=east] at (3.85,1.95) {进入未见过状态};
+
+  \draw[teach] (0.3,-0.85) -- (0.85,-0.85);
+  \node[font=\scriptsize, anchor=west] at (0.95,-0.85) {教师强制开环};
+  \draw[openloop] (3.15,-0.85) -- (3.7,-0.85);
+  \node[font=\scriptsize, anchor=west] at (3.8,-0.85) {自回归开环滚动};
+  \draw[closedloop] (6.35,-0.85) -- (6.9,-0.85);
+  \node[font=\scriptsize, anchor=west] at (7.0,-0.85) {闭环评测};
+  \node[font=\scriptsize, text=black!60] at (4.0,-1.35) {曲线为示意，不是实测误差};
+\end{tikzpicture}}
+  \caption{误差演化示意，曲线不是实测误差。灰线是教师强制开环：每一步都使用真实历史，误差保持较低。蓝线是自回归开环滚动：模型用自己的预测继续往下推，误差随步数上升。红线是闭环：动作改变后续观测，误差进入未见过的状态后越过失败阈值。}
+  \label{fig:open-vs-closed-curve-ch13}
+\end{figure}
+
+\subsubsection{闭环评测的形式化定义与三大要素}
+\begin{definition}[闭环评测] \label{def:closed-loop-ch13}
+闭环评测将系统放入决策回路。系统依据当前观测选择动作并执行，环境返回新的观测，如此循环直到任务结束。世界模型可以参与动作选择，下一步输入来自执行后的新观测。核心指标是任务成功率（Success Rate）。
+\end{definition}
+
+一个标准的闭环评测系统必须包含三大要素：
+\begin{itemize}
+  \item \textbf{控制策略（Policy）}：它可以是端到端驾驶模型，也可以是类似 CEM 的在线规划器（MPC）。
+  \item \textbf{动作接口（Action API）}：世界模型必须能接受具体动作并产生因果响应，而非仅仅接受文本提示（Prompt）。
+  \item \textbf{反馈闭环（Feedback Loop）}：模型预测的结果不能只停留在显示器上，必须真实地改变环境状态。
+\end{itemize}
+
+\subsection{代表性闭环平台的深度解析}
+\label{sec:closed-loop-platforms-ch13}
+
+由于真实物理世界中做闭环测试成本极高且危险，当前闭环评测主要在“仿真世界”中进行。下面剖析三个具有代表性的平台及其运作机制。
+
+\subsubsection{World-in-World：在线规划框架与三大反直觉发现}
+World-in-World\cite{zhang2026worldinworld} 不仅仅是一个基准，更是一套标准化的闭环评测协议。它引入了 \textbf{Propose-Simulate-Revise（提议-模拟-修正）} 在线规划策略，其架构如图~\ref{fig:witw-architecture-ch13} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor!80, thick,
+                fill=structurecolor!5, text width=3.2cm, minimum height=1.4cm,
+                align=center, font=\scriptsize},
+    obsbox/.style={box, fill=structurecolor!15},
+    simbox/.style={box, draw=orange!80!black, fill=orange!10},
+    execbox/.style={box, draw=second!80!black, fill=second!10},
+    arrow/.style={->, thick, structurecolor!80, >=Stealth, rounded corners=6pt},
+    feedback/.style={->, thick, red!60, >=Stealth, rounded corners=6pt}
+  ]
+    \node[obsbox] (obs) at (0, 0) {\textbf{当前观测}\\\(o_t\)};
+    \node[box] (propose) at (4.5, 0) {\textbf{1. Propose (提议)}\\基于当前状态，采样多个候选动作序列};
+    \node[simbox] (simulate) at (9.0, 0) {\textbf{2. Simulate (模拟)}\\世界模型进行多次滚动预测};
+    \node[box] (evaluate) at (13.5, 0) {\textbf{3. 评估与选择}\\基于成功率或代价函数选最优序列};
+    \node[execbox] (execute) at (13.5, -2.8) {\textbf{4. Execute / Revise}\\执行首步动作，进入下一时刻};
+
+    \draw[arrow] (obs) -- (propose);
+    \draw[arrow] (propose) -- (simulate);
+    \draw[arrow] (simulate) -- (evaluate);
+    \draw[arrow] (evaluate) -- (execute);
+    \draw[feedback] (execute.west) -| (obs.south);
+  \end{tikzpicture}}
+  \caption{World-in-World 的在线规划闭环架构。世界模型不再是单向播放的生成器，而是参与到“预测--评估--动作”的迭代中。}
+  \label{fig:witw-architecture-ch13}
+\end{figure}
+
+基于这一严密的闭环架构，研究者得出了三个反驳只看视觉质量的评价方式的发现：
+\begin{itemize}
+  \item \textbf{发现一：视觉质量不等于任务成功}。许多生成高画质视频的模型，对动作的响应度极差，导致规划器无法找到方向。
+  \item \textbf{发现二：动作后训练 > 升级预训练}。用少量带有动作标签的真实交互数据微调模型，比盲目扩大无动作视频的预训练规模有效得多。
+  \item \textbf{发现三：推理时计算扩展（Test-Time Scaling）}。给世界模型分配更多算力（如让 CEM 采样更多轨迹、让模型做更多步思考），能直接转化为闭环成功率的提升。
+\end{itemize}
+
+\subsubsection{HUGSIM：基于 3DGS 的高保真自动驾驶闭环}
+与通用具身操作相比，自动驾驶要求极高的视觉与几何保真度。HUGSIM\cite{zhou2026hugsim} 采用 \textbf{3D 高斯泼溅（3DGS）}技术，将 KITTI-360、Waymo、nuScenes、PandaSet 等真实数据集重建为可实时渲染的 3D 空间。其内部机制是：将自车放入高斯基元构建的场景中，通过控制指令实时驱动物理引擎，渲染出新视角的图像。论文在 RTX 3090 上报告约 89.15 FPS 的渲染速度，HUGSIM 能够支撑高频的端到端驾驶模型闭环测试，避免了传统神经渲染（如 NeRF）严重卡顿的问题。
+
+\subsubsection{Bench2Drive：揭示开环-闭环鸿沟}
+Bench2Drive\cite{jia2024bench2drive} 是在 CARLA 平台上构建的闭环基准。Think2Drive 在潜在世界模型中训练强化学习策略，输入是由边界框、高精地图和交通灯状态生成的特权 BEV 掩码。Raw2Drive 使用相机和惯性测量等原始传感器。Bench2Drive 把传感器输入方法和特权输入方法分开排名。
+
+\subsection{统计显著性、成本与效益的权衡}
+\label{sec:closed-loop-stats-ch13}
+
+\subsubsection{为什么闭环评测必须引入统计显著性？}
+闭环评测充满了随机性（初始化种子、环境随机扰动、模型采样）。如果模型 A 跑 20 次成功了 14 次（70\%），模型 B 跑 20 次成功了 16 次（80\%），我们能直接说 B 更好吗？
+不能。因为随机波动完全可能导致这 2 次的差距。为了在昂贵的闭环测试中得出可靠结论，\textbf{应报告均值、方差和置信区间。同一批路线上的成功或失败用 McNemar 检验比较；驾驶得分这类连续结果用配对检验}，而不是只报告单次最好成绩或一个汇总成功率。
+
+\subsubsection{分层评测的成本-效益策略}
+闭环虽然真实，但极其昂贵。一套成熟的研发流程应该采用“漏斗式”的分层策略：
+\begin{itemize}
+  \item \textbf{第一层（开环快速筛选）}：成本极低，吞吐量大。用于淘汰明显无法生成合理画面或物理崩塌的模型（对应 L0-L3）。
+  \item \textbf{第二层（短时程闭环模拟）}：如 HUGSIM，成本中等。用于测试模型在常规交互（如跟车、变道）中的动作响应度（对应 L4）。
+  \item \textbf{第三层（全场景闭环长测）}：如 Bench2Drive 的长距离测试，成本极高。只在模型即将部署前进行，用于报告闭环任务成功，并配合统计显著性分析，作为部署前的安全放行标准。用世界模型优化策略之后的真实环境性能增益，属于 L7。
+\end{itemize}
+
+% ============================================================
+\section{部署约束与系统栈：从论文走向物理世界}
+\label{sec:deployment-ch13}
+% ============================================================
+
+前文所述的各类评测基准大多在算力充裕的服务器端运行。然而，当一个参数量动辄十亿级、包含多次去噪或长序列注意力的世界模型，真正被装载到自动驾驶汽车或服务机器人上时，它将面临更严苛的算力与延迟约束。\textbf{部署不是简单地“选一个最强的模型”，而是在严苛的物理约束下寻找“最可靠的解”}。
+
+\subsection{部署约束矩阵：实时性、内存与能耗的不可能三角}
+\label{sec:deployment-constraints-ch13}
+
+世界模型与传统视觉模型的最大区别在于，它必须持续进行高维度的时空推演。如图~\ref{fig:deployment-trilemma-ch13} 所示，在真实硬件上部署时，同时受到三项约束：视觉或预测保真、端到端延迟、显存与功耗。系统设计要在这三项之间取舍。控制频率为 10 Hz 时，一个周期约 100 ms；50 Hz 时约 20 ms。延迟预算随控制频率变化。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    vertex/.style={circle, draw=structurecolor, thick, fill=structurecolor!10, minimum size=2.2cm, align=center, font=\footnotesize},
+    side/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt},
+    arrow/.style={->, thick, gray!50, dashed}
+  ]
+    \node[vertex] (v1) at (90:3) {\textbf{高保真度}\\多模态生成\\长时推演};
+    \node[vertex] (v2) at (210:3) {\textbf{极低延迟}\\\(<50\)ms 闭环\\高频控制};
+    \node[vertex] (v3) at (330:3) {\textbf{受限内存}\\边缘端 8-24GB\\低功耗限制};
+
+    \draw[thick, structurecolor!50] (v1) -- (v2) -- (v3) -- (v1);
+
+    \node[side] at (150:2.2) {视觉高保真 vs\\算力不足};
+    \node[side] at (270:2.2) {实时高频控制 vs\\显存带宽瓶颈};
+    \node[side] at (30:2.2) {长时推演 vs\\功耗与散热};
+
+    \node[font=\bfseries, text=red!70, align=center] at (0,0) {部署的\\现实妥协};
+  \end{tikzpicture}}
+  \caption{世界模型部署的“不可能三角”。在边缘设备的算力约束下，高保真、低延迟和低资源占用无法同时兼得，系统设计必须做出取舍。}
+  \label{fig:deployment-trilemma-ch13}
+\end{figure}
+
+首先是\textbf{实时性（Latency）}。在自动驾驶中，控制频率往往要求达到 10Hz 到 50Hz。10 Hz 对应 100 ms 的控制周期，50 Hz 对应 20 ms。然而，当前主流基于扩散或自回归的世界模型，单次前向传播或去噪过程动辄需要数百毫秒，极易导致闭环系统的崩溃。
+
+其次是\textbf{内存与显存（Memory）}。为了维持历史上下文，自回归视频模型需要庞大的 KV-cache；为了保持高精度的三维环境，3DGS 会产生数百万个高斯球。KV-cache 随上下文长度线性增长；高斯数量随场景变大而增加。边缘端设备（如车载芯片或机器人控制器）通常只有 8GB 到 24GB 的共享内存，完全无法容纳未经优化的重型模型。
+
+最后是\textbf{能耗与硬件适配（Energy \& Hardware）}。模型在边缘端的持续高频推理会带来巨大的功耗和散热压力，直接影响机器人的续航。此外，不同设备底层的算子支持（如对 CUDA、NPU 或特定加速器的依赖）也会成为部署的隐形限制。
+
+\subsection{系统栈与运行时优化}
+\label{sec:deployment-stack-ch13}
+
+为了在上述约束下运行世界模型，当前的工程实践从单纯“压缩模型”进化到了\textbf{端到端的系统栈协同设计}。如图~\ref{fig:deployment-stack-ch13} 所示，一个成熟的部署系统必须涵盖从底层算子到顶层监控的完整分层。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    layer/.style={rectangle, draw=structurecolor, thick, minimum width=12cm, minimum height=1cm, align=center, font=\footnotesize},
+    arrow/.style={<->, thick, black!40, >=Stealth}
+  ]
+    \node[layer, fill=third!15] (app) at (0, 7.6) {\textbf{业务应用层}：闭环规划、机器人抓取、交互式仿真};
+    \node[layer, fill=orange!15] (monitor) at (0, 5.7) {\textbf{安全监控层}：OOD 检测、动作-状态一致性校验、紧急回退};
+    \node[layer, fill=second!15] (runtime) at (0, 3.8) {\textbf{推理优化层}：量化、特征缓存、算子融合、KV-cache 替换};
+    \node[layer, fill=gray!10] (model) at (0, 1.9) {\textbf{模型架构层}：异步去噪、动作分块、计算图剪枝};
+    \node[layer, fill=structurecolor!20] (hardware) at (0, 0) {\textbf{硬件算力层}：边缘 GPU / NPU / 专用加速器};
+
+    \draw[arrow] (app.south) -- (monitor.north);
+    \draw[arrow] (monitor.south) -- (runtime.north);
+    \draw[arrow] (runtime.south) -- (model.north);
+    \draw[arrow] (model.south) -- (hardware.north);
+  \end{tikzpicture}}
+  \caption{世界模型部署的分层系统栈。为了实现实时闭环，优化不仅发生在模型层，更依赖于底层算子、缓存机制与顶层监控的深度协同。}
+  \label{fig:deployment-stack-ch13}
+\end{figure}
+
+在\textbf{推理优化层}，工程界引入了大量从大语言模型（LLM）移植来的加速技术。例如，通过 \textbf{FP8 或 INT4 量化}大幅降低显存占用；通过 \textbf{算子融合}减少内存读写开销。针对世界模型的特性，近期研究分成两条路径：\textbf{WorldCache}\cite{feng2026worldcache} 用曲率引导的特征缓存复用变化不大的中间特征，后文报告约 3.7 倍加速；\textbf{Flash-WAM}\cite{arman2026flashwam} 用模态感知的步级蒸馏，把扩散模型原本几十步的去噪过程压缩至单步，从而实现约 23 倍的推理加速。
+
+在\textbf{模型架构层}，时间维度的优化至关重要。系统不再等待一帧画面完全生成再输出动作，而是采用\textbf{异步去噪}与\textbf{动作分块（Action Chunking）}。高层世界模型以低频（如 5Hz）进行宏观推演并生成动作块，底层策略网络则以高频（如 50Hz）直接执行并微调，这种快慢系统分层、按不同频率运行的设计，是目前化解延迟危机的关键。
+
+\subsection{失败模式与线上监控机制}
+\label{sec:deployment-failures-ch13}
+
+即便通过了离线评测并在实验室成功部署，世界模型在真实世界中长时间运行后，依然会出现隐蔽的崩溃。与传统感知模型的“显式报错”不同，世界模型的失败往往是\textbf{悄无声息的漂移}。如果缺乏有效的监控，系统可能自信地执行着完全违背物理规律的决策。
+
+表~\ref{tab:deployment-failures-ch13} 总结了部署后最常见的失败模式及其对应的监控信号。例如，当世界模型在长序列推演中出现\textbf{自回归发散}时，画面会逐渐模糊或产生幻觉；此时监控系统可以通过计算“预测特征与实际观测特征的余弦相似度”来提前触发重规划。另一个危险的模式是\textbf{模型利用}（Model Exploitation），即策略网络学会了专门利用世界模型预测的盲区（如预测阻力小的虚幻路径）来刷高分，此时监控必须对比“虚拟环境中的成功率”与“真实执行中的成功率”，发现巨大偏差时立即介入接管。
+
+\begin{table}[htbp]
+  \caption{世界模型线上部署的典型失败模式与监控信号}
+  \label{tab:deployment-failures-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.18\textwidth}p{0.30\textwidth}p{0.32\textwidth}}
+  \toprule
+  \textbf{失败模式} & \textbf{表现与成因} & \textbf{线上监控信号} \\
+  \midrule
+  长时漂移/发散 & 自回归累积误差导致画面突变或崩溃 & 滚动预测误差的指数增长率 \\
+  持续状态核缺失 & 视场外物体消失，重新入画时错乱（WRBench现象） & 重访一致性误差（Revisit Consistency） \\
+  动作响应失效 & 动作已经改变，但模型预测的画面几乎不变 & 动作-状态互信息（Action-State MI）下降 \\
+  策略投机利用 & 策略找到模型预测的漏洞，在现实中失败 & 虚拟评估成功率与真实执行成功率的落差 \\
+  分布外(OOD)偏移 & 突遇暴雨、强光等未见场景，模型输出乱码 & 预测置信度骤降、特征空间距离异常 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+因此，一个合格的世界模型部署系统，必须内建\textbf{运行时的安全屏障}：一旦监控指标触碰阈值，系统应立刻丢弃当前的世界模型预测，降级退化为基于规则的安全策略（如紧急制动），从而保障系统底线的物理安全。
+
+% ============================================================
+\section{测试时适应、后训练与持续学习}
+\label{sec:test-time-ch13}
+% ============================================================
+
+在 13.4 节中，我们讨论了如何将世界模型高效地部署到边缘设备。然而，部署的成功只是第一步。真实物理世界是高度非平稳的（Non-stationary）：路面摩擦系数会因为下雨而改变，室内的光照会随太阳落山而变暗，机器人自身的负载也会变化。一个在训练集上完美收敛的世界模型，面对这些分布偏移（Distribution Shift），其预测往往会迅速失准。
+
+为了让模型在部署后依然保持鲁棒，研究者提出了从“测试时训练”到“持续学习”的一系列适应机制。本节将依次剖析这些机制及其在世界模型中的具体应用。
+
+\subsection{TTT (Test-Time Training)：推理时的快速内循环}
+\label{sec:ttt-theory-ch13}
+
+传统的机器学习范式是“训练-部署”分离：模型训练完成后权重被冻结，推理时只做前向传播。而 \textbf{测试时训练（Test-Time Training, TTT）} 打破了这一界限，它允许模型在处理测试数据时，根据当前的无监督信号进行实时的微调。
+
+\subsubsection{双层训练结构}
+TTT 的核心在于构建一个类似元学习（Meta-Learning）的双层循环（如图~\ref{fig:ttt-architecture-ch13} 所示）。在读取序列数据时，外部循环学习全局参数，内部循环则在每个时间步更新一个局部的隐藏状态（Hidden State）。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.8cm, minimum height=1.2cm,
+                align=center, font=\footnotesize},
+    param/.style={box, draw=orange!80!black, fill=orange!15},
+    loss/.style={box, draw=second!80!black, fill=second!15},
+    outbox/.style={box, draw=gray!60, fill=gray!10},
+    arrow/.style={->, thick, black!60, >=Stealth, rounded corners=6pt},
+    looparrow/.style={->, thick, red!70, >=Stealth, rounded corners=10pt},
+    lbl/.style={font=\scriptsize, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[box] (data) at (0, 2.5) {预训练数据 \(X\)};
+    \node[param] (params) at (8, 2.5) {全局参数 \(\theta_K, \theta_V\)};
+    \draw[arrow] (data.east) -- (params.west) node[lbl, midway] {外部循环（反向传播）};
+
+    \node[box] (input) at (0, 0) {当前测试输入 \(x_t\)};
+    \node[box] (state) at (4, 0) {隐藏状态 \(W_t\)};
+    \node[loss] (loss) at (8, 0) {自监督损失\\\(\ell(W_{t-1}; x_t)\)};
+
+    \draw[arrow] (input.east) -- (state.west);
+    \draw[arrow] (state.east) -- (loss.west) node[lbl, midway] {内部循环};
+
+    \node[outbox] (output) at (2, -2.5) {预测输出 \(z_t\)};
+    \draw[arrow] (3.2, -0.6) -- (3.2, -1.5) -| (output.north);
+    \draw[looparrow] (loss.south) -- (8, -2.5) -- (5.0, -2.5) -- (5.0, -0.6);
+    \node[text=red!80, font=\scriptsize, align=center] at (6.5, -1.5) {
+      梯度下降更新 \\ \(W_t = W_{t-1} - \eta \nabla \ell\)
+    };
+  \end{tikzpicture}}
+  \caption{TTT 的双层训练结构。上方外部循环在预训练阶段更新全局网络权重；下方内部循环在推理阶段，利用当前输入的自监督损失，实时更新隐藏状态 \(W_t\)。}
+  \label{fig:ttt-architecture-ch13}
+\end{figure}
+
+具体而言，给定时间步 \(t\) 的输入 \(x_t\) 和历史上下文对应的隐藏状态 \(W_{t-1}\)，系统首先计算一个自监督的重构损失（例如用输入去预测其掩码部分，或者计算预测特征与真实特征的差异）。然后，利用这个损失的梯度，以学习率 \(\eta\) 对隐藏状态进行一步更新：
+\begin{equation}
+  W_t = W_{t-1} - \eta \nabla \ell(W_{t-1}; x_t)
+\end{equation}
+更新后的 \(W_t\) 不仅包含了历史信息，还“实时对齐”了当前的最新观测，从而直接生成最终输出 \(z_t\)。这种机制使模型能够在不改变全局参数的情况下，瞬间适应局部的突变。
+
+\subsection{TTT 在世界模型中的典型应用}
+\label{sec:ttt-applications-ch13}
+
+由于世界模型的核心任务就是“预测未来”，这天然提供了一个完美的自监督信号：用模型预测的下一帧与真实的下一帧进行对比，即可得到重构损失。这一特性使 TTT 较容易接到世界模型的预测任务上。
+
+\subsubsection{WorldAgen：统一 VLA 框架的实时适应}
+在视觉-语言-动作（VLA）模型中，由于真实机器人的动作采集成本极高，模型往往难以覆盖所有状态。WorldAgen\cite{wan2026worldagen} 引入了共享的 Transformer 骨干，并利用 TTT 机制来进行探索。在部署时，机器人先进行少量探索性动作，收集真实状态转移；然后用这些真实数据计算自监督损失，执行轻量级的 TTT 更新来精细化其内部的世界模型。在 CALVIN 等长程操作基准上，这种即时适应的机制让模型在面对未见过的物体配置时，成功率得到了显著提升。
+
+\subsubsection{JEPA-TTT：潜在空间动力学更新}
+JEPA 架构不重建像素，而是在抽象表征空间中进行预测。JEPA-TTT\cite{ye2026jepatt} 将 TTT 应用于预训练的动作条件 JEPA 世界模型。它不更新编码器，而是专门在测试时更新“潜在动力学预测器”。实验表明，随着多回合交互的累积，TTT 使自回归预测的累积误差平均降低了 83\%，下游的规划性能提升了 153\%。
+
+\subsubsection{WAM-TTT：通过人类视频快速适应}
+WAM-TTT\cite{feng2026wamttt} 让机器人通过观察无动作标注的人类操作视频进行适应。它不通过上下文提示，而是把这些人类示范视频写进视频侧的快速权重（Fast Weights）。测试时适应采用自监督视频预测和 key-value 记忆重建。机器人在部署现场只需观看少量人类示范，即可快速适应全新的任务变体。
+
+\subsection{持续学习与 AdaJEPA：突破 MPC 闭环}
+\label{sec:adajepa-ch13}
+
+第13.5.1节介绍的是把隐藏状态当作可更新权重的 TTT。WorldAgen 和 JEPA-TTT 则在测试时更新模型参数，属于同一适应思路下的不同实现。环境发生持久变化后，持续学习继续更新权重，使模型跟上新的动力学。
+
+\textbf{AdaJEPA}（Adaptive Latent World Model）\cite{wang2026adajepa} 是这一方向的代表性工作。它将模型预测控制（MPC）与持续学习深度结合。其工作流程如图~\ref{fig:adajepa-loop-ch13} 所示：系统首先利用当前世界模型进行规划并执行首段动作；当真实的传感器观测返回时，系统将其与预测结果对比，产生自监督信号；随后，AdaJEPA 利用该信号对世界模型的编码器和预测器进行一次在线梯度下降；最后，用更新后的模型进行下一步规划。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!10, text width=3.2cm, minimum height=1.2cm,
+                align=center, font=\footnotesize},
+    updatebox/.style={box, draw=orange!80!black, fill=orange!15},
+    arrow/.style={->, thick, structurecolor!80, >=Stealth, rounded corners=8pt},
+    lbl/.style={font=\scriptsize, text=orange!80!black, fill=white, inner sep=3pt}
+  ]
+    \node[box] (wm) at (0, 0) {\textbf{当前世界模型}\\基于 MPC 进行规划};
+    \node[box] (exec) at (4.8, 0) {\textbf{执行动作}\\与环境交互};
+    \node[box] (obs) at (9.6, 0) {\textbf{获取真实观测}\\与预测轨迹对比};
+    \node[updatebox] (update) at (9.6, -2.8) {\textbf{在线梯度更新}\\自监督微调网络参数};
+
+    \draw[arrow] (wm.east) -- (exec.west);
+    \draw[arrow] (exec.east) -- (obs.west);
+    \draw[arrow] (obs.south) -- (update.north);
+    \draw[arrow] (update.west) -- (0, -2.8) -- (wm.south);
+    \node[lbl] at (4.8, -2.3) {仅需单个梯度步，实现极速适应};
+  \end{tikzpicture}}
+  \caption{AdaJEPA 在 MPC 闭环中的测试时适应。每一轮交互后，系统用真实的观测结果作为自监督信号，在线微调世界模型参数，从而在环境动力学变化时保持极高的规划成功率。}
+  \label{fig:adajepa-loop-ch13}
+\end{figure}
+
+实验证明，在遇到路面摩擦力突变或强风干扰时，AdaJEPA 仅需每个重规划步（Re-planning step）执行一次梯度更新，就能显著恢复预测精度与规划成功率。这使部署后的世界模型可以根据新观测继续更新，而不是固定不变。
+
+\subsection{后训练：从“适应”走向“进化”（RLVR）}
+\label{sec:post-training-ch13}
+
+上述的 TTT 和 AdaJEPA 主要依靠\textbf{无监督信号}（预测误差）。但在真实的具身任务中，我们往往能获得明确的成败反馈（例如“任务成功”或“发生碰撞”）。这就引出了强化学习后训练。
+
+\textbf{RLVR-World}（Reinforcement Learning with Verifiable Rewards）\cite{wu2025rlvrworld} 提出了一种统一框架：世界模型在进行自回归推演后，用下一状态预测指标作为可验证奖励。实验主算法是 GRPO，用这一奖励直接优化世界模型的生成策略。这意味着模型不再仅仅是“逼真地生成画面”，而是\textbf{向着“生成符合物理安全规则且能完成任务”的方向进化}。这不仅能提升预测质量，也能为下游的策略学习提供更可靠的环境代理。
+
+\begin{remark}
+虽然 TTT、AdaJEPA 和 RLVR 极大提升了模型在部署后的自适应能力，但它们也引入了新的安全风险。在线更新可能会导致\textbf{灾难性遗忘（Catastrophic Forgetting）}，即模型在适应新环境的同时，遗忘了原本已经掌握的技能；同时，在线梯度更新本身也容易被对抗样本劫持。因此，在安全关键的系统中，任何在线更新都必须伴随着严格的回滚机制与安全监控。
+\end{remark}
+
+% ============================================================
+\section{计算效率与缩放定律：从推理加速到数据飞轮}
+\label{sec:efficient-scaling-ch13}
+% ============================================================
+
+在 13.5 节中，我们讨论了如何让模型在部署后持续适应新环境。然而，适应机制的引入往往会带来额外的计算开销。本节将探讨世界模型在算力维度的两个核心命题：一方面，在推理阶段（Inference），我们需要极致的加速技术来满足实时交互的硬性约束；另一方面，在训练阶段（Training），我们需要弄清缩放规律，知道往哪里投入算力才能获得最大的性能回报。
+
+\subsection{测试时扩展：用“思考时间”换取预测质量}
+\label{sec:test-time-scaling-ch13}
+
+传统的自回归或扩散模型在生成下一步动作或未来状态时，通常只做一次前向传播（即“快思考”）。但 2026 年的研究表明，世界模型同样可以借鉴大语言模型中的 \textbf{测试时扩展（Test-Time Scaling）} 技术：在不更新网络参数的前提下，通过在推理阶段分配更多的计算资源，来显著提升预测质量。
+
+\subsubsection{SWIFT：世界基础模型的过程级推理}
+针对世界模型的高维生成特性，\textbf{SWIFT} 框架设计了专用的测试时扩展策略\cite{cong2025swift}。其核心机制（如图~\ref{fig:test-time-scaling-ch13} 所示）包含三步：
+\begin{itemize}
+  \item \textbf{快速 Token 化}：将复杂的视觉状态转换为紧凑的潜在 Token 空间，减少搜索的基数。
+  \item \textbf{概率 Top-K 剪枝}：在自回归预测时，不只保留概率最大的唯一 Token，而是保留 Top-K 个候选分支。
+  \item \textbf{高效束搜索（Beam Search）}：并行探索多条潜在的未来轨迹，使用过程级奖励函数（如物理一致性检测器）对每条轨迹进行打分，最终挑选出最优路径。
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  node/.style={circle, draw=structurecolor, thick, fill=structurecolor!10,
+               minimum size=0.72cm, inner sep=0pt, font=\scriptsize},
+  bestnode/.style={circle, draw=second!80!black, thick, fill=second!20,
+                   minimum size=0.72cm, inner sep=0pt, font=\scriptsize},
+  dead/.style={circle, draw=gray!60, thick, fill=gray!8,
+               minimum size=0.72cm, inner sep=0pt, font=\scriptsize, text=gray!70},
+  outnode/.style={circle, draw=second!80!black, thick, fill=second!25,
+                  minimum size=1.05cm, inner sep=0pt, font=\footnotesize\bfseries},
+  grayarr/.style={->, thick, gray!55, >=Stealth},
+  bestarr/.style={->, thick, second!80!black, >=Stealth},
+  lbl/.style={font=\scriptsize, align=center, text=black!70}
+]
+  \node[bestnode] (root) at (0,0) {\(t=0\)};
+  \node[bestnode] (b1) at (2.7,1.7) {\(b_1\)};
+  \node[node] (b2) at (2.7,-1.7) {\(b_2\)};
+
+  \node[dead] (c1) at (5.6,2.7) {\(c_1\)};
+  \node[bestnode] (c2) at (5.6,0.7) {\(c_2\)};
+  \node[dead] (c3) at (5.6,-0.7) {\(c_3\)};
+  \node[dead] (c4) at (5.6,-2.7) {\(c_4\)};
+  \node[outnode] (best) at (8.5,0.7) {最优};
+
+  \draw[bestarr] (root) -- (b1);
+  \draw[grayarr] (root) -- (b2);
+  \draw[grayarr] (b1) -- (c1);
+  \draw[bestarr] (b1) -- (c2);
+  \draw[grayarr] (b2) -- (c3);
+  \draw[grayarr] (b2) -- (c4);
+  \draw[bestarr] (c2) -- (best);
+
+  \node[font=\scriptsize, text=gray!70] at (6.55,2.7) {剪枝};
+  \node[font=\scriptsize, text=gray!70] at (6.55,-0.7) {剪枝};
+  \node[font=\scriptsize, text=gray!70] at (6.55,-2.7) {剪枝};
+  \node[lbl] at (2.7,2.55) {Top-2 扩展};
+  \node[lbl] at (5.6,3.45) {过程级奖励打分后只留高分枝};
+\end{tikzpicture}}
+  \caption{测试时扩展（SWIFT）的束搜索机制。每一步保留 Top-2 候选，再用过程级奖励打分并剪掉低分枝。只有留下的高分路径进入“最优”，其余分枝在剪枝处停止。}
+  \label{fig:test-time-scaling-ch13}
+\end{figure}
+
+在该实验中，增加推理计算量后性能随之上升。
+
+\subsection{高效推理技术：压缩、缓存、蒸馏与硬件协同}
+\label{sec:efficient-inference-ch13}
+
+对于需要 50Hz 甚至更高控制频率的机器人或自动驾驶系统，多步去噪和庞大的自回归上下文是致命的。为了解决这一冲突，近年来涌现了多种极致的推理加速技术，它们主要从“网络架构、缓存机制、蒸馏与硬件协同”四个维度展开。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!5, minimum width=10cm, minimum height=1.2cm,
+                align=left, font=\footnotesize},
+    title/.style={font=\small\bfseries, anchor=west, text=structurecolor}
+  ]
+    \node[title] at (-5, 4) {高效推理的四大路径};
+
+    \node[box, fill=second!10] (compress) at (0, 3) {\textbf{1. 极致压缩 (Token/特征)}：CompACT};
+    \node[box, fill=orange!10] (cache) at (0, 1.5) {\textbf{2. 动态跳过与缓存}：WorldCache, DISK};
+    \node[box, fill=gray!10] (distill) at (0, 0) {\textbf{3. 步级蒸馏 (多步 \(\to\) 单步)}：Flash-WAM, WAMJET};
+    \node[box, fill=third!10] (hardware) at (0, -1.5) {\textbf{4. 软硬件协同加速}：MoWorld (NPU)};
+  \end{tikzpicture}}
+  \caption{世界模型高效推理的四大技术路径与代表性工作。}
+  \label{fig:efficient-paths-ch13}
+\end{figure}
+
+\subsubsection{极致压缩：CompACT}
+最简单的加速方式是减少输入数据量。\textbf{CompACT}\cite{kim2026compact} 提出了一种紧凑的离散 Token 化器，将每一帧高分辨率图像压缩为\textbf{仅 8 个 Token（约 128 比特）}。这种极端的降维过滤掉了光影、纹理等无关信息，仅保留对规划最关键的空间几何特征，从而大幅降低了 Transformer 的序列处理负担。
+
+\subsubsection{动态跳过与特征缓存：WorldCache 与 DISK}
+扩散模型需要几十步甚至上百步去噪，但相邻步骤的画面变化往往很小。\textbf{WorldCache}\cite{feng2026worldcache} 引入了“曲率引导的缓存机制”，它实时计算特征变化的剧烈程度，只在预测发生大幅度漂移（高曲率）时才重新计算，否则直接复用上一帧的缓存特征。这实现了高达 3.7 倍的端到端加速。类似地，\textbf{DISK}\cite{chen2026disk} 通过双分支控制器，跳过部分去噪步上的求值。轨迹扩散约加速 2 倍，视频扩散约加速 1.6 倍。
+
+\subsubsection{步级蒸馏：Flash-WAM 与 WAMJET}
+这是当前将世界模型推向实时的最有效手段之一。\textbf{Flash-WAM}\cite{arman2026flashwam} 采用模态感知的步级蒸馏：针对视频流和动作流的噪声特性分别设计一致性函数，强制模型在单步内从纯噪声预测最终视频和动作。在 LingBot-VA 上，Flash-WAM 将单块推理延迟从 \textbf{8.1 秒降至 347 毫秒（NVIDIA L40S，约 23×）}，从而支持实时推理；成功率在 RoboTwin 2.0 上报告\cite{arman2026flashwam}。\textbf{WAMJET}\cite{liu2026wamjet} 通过复用优化指导和验证工具实现近 10 倍无损加速，将重型世界动作模型部署到真实机器人上。
+
+\subsubsection{软硬件协同：MoWorld}
+在算法优化的同时，底层硬件的适配同样关键。\textbf{MoWorld}\cite{moworld2026} 打破了过度依赖 GPU 的惯例，提出了首个基于 \textbf{NPU（神经网络处理器）}的实时交互世界模型架构，通过算子优化、混合精度与动态量化，在低功耗边缘设备上实现了 50 FPS 的生成速度，同时端到端部署成本降低 30\%--50\%。
+
+\subsection{数据缩放：交互数据往往比参数更紧缺}
+\label{sec:data-scaling-ch13}
+
+大语言模型（LLM）的成功很大程度上归功于“参数缩放定律（Parameter Scaling Law）”，即只要不断扩大模型参数和数据量，模型的智能水平就会呈现幂律提升。然而，世界模型的缩放曲线却发生了根本性的偏移。
+
+当前许多视频或驾驶世界模型已达到十亿到百亿参数规模，但在真实闭环任务中仍频繁失败。这是因为世界模型的智能不仅是“通识语义”，更包含“刚体动力学、接触摩擦、空间几何”等物理属性。
+
+DriveVLA-W0 报告，在真实驾驶数据上加入未来图像预测后，数据规模扩大带来的收益更明显\cite{team2025drivevlaw0}。RoboJEPA 在多种机器人本体上报告了计算量随数据增长的幂律关系\cite{meta2026robojepa}。第 4.4 节的 TD-MPC2 则显示，模型和数据规模一起增加时，多任务性能继续上升\cite{hansen2024tdmpc2}。参数规模和交互数据要分开看。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    axis/.style={->, thick, black!55},
+    curve/.style={very thick, structurecolor},
+    title/.style={font=\footnotesize\bfseries, align=center},
+    note/.style={font=\scriptsize, align=center, text=black!75},
+    held/.style={font=\scriptsize, align=center, text=second!80!black},
+    axlab/.style={font=\scriptsize}
+  ]
+    \node[title] at (2.85, 4.05) {(a) 只增加参数};
+    \draw[axis] (0.7,0.55) -- (5.15,0.55);
+    \draw[axis] (0.7,0.55) -- (0.7,3.55);
+    \node[axlab, rotate=90, anchor=south] at (0.22, 2.05) {闭环表现（示意）};
+    \node[axlab, anchor=north] at (2.9, 0.42) {参数量};
+    \draw[curve] (1.05,0.95) .. controls (2.15,2.35) and (3.25,2.85) .. (4.85,2.95);
+    \node[note] at (3.15, 1.85) {先上升，随后变缓};
+    \node[held] at (2.9, -0.25) {带动作的交互数据保持不变};
+
+    \begin{scope}[xshift=6.55cm]
+      \node[title] at (2.85, 4.05) {(b) 只增加交互数据};
+      \draw[axis] (0.7,0.55) -- (5.15,0.55);
+      \draw[axis] (0.7,0.55) -- (0.7,3.55);
+      \node[axlab, rotate=90, anchor=south] at (0.22, 2.05) {闭环表现（示意）};
+      \node[axlab, anchor=north] at (2.9, 0.42) {带动作的交互数据};
+      \draw[curve] (1.05,0.95) .. controls (2.35,1.55) and (3.55,2.45) .. (4.85,3.25);
+      \node[note] at (3.35, 1.55) {覆盖扩大后继续上升};
+      \node[held] at (2.9, -0.25) {模型参数量保持不变};
+    \end{scope}
+  \end{tikzpicture}}
+  \caption{世界模型的两种缩放示意，不是实测曲线，纵轴也不表示同一项分数。(a) 带动作的交互数据不变、只增加参数时，闭环表现先上升后变缓：参数增加补不上训练中没见过的接触、摩擦和动作后果。(b) 参数规模不变、增加带动作的交互数据时，闭环表现继续上升。语言模型的缩放通常同时沿参数和数据进行，不能把 (a) 的变缓读成世界模型无法缩放。}
+  \label{fig:scaling-laws-compare-ch13}
+\end{figure}
+
+\subsubsection{数据的质量与飞轮效应}
+DriveVLA-W0 指出，通过在 VLA 训练中加入“预测未来图像”的世界建模任务，密集的视觉自监督信号能够填补稀疏动作监督留下的“监督赤字”，在 70M 帧的真实驾驶数据上，成功实现了数据缩放律的放大效应\cite{team2025drivevlaw0}。RoboJEPA 把“多本体异质性增强物理规律理解”写成动机和假设；实验结论是想象误差随计算量呈二阶幂律\cite{meta2026robojepa}。
+
+世界模型要扩大能力，瓶颈往往在带动作的交互数据。参数量只是其中一项。
+
+% ============================================================
+\section{核心挑战与评测缺口：通向通用世界模型的四项尚未解决的能力}
+\label{sec:challenges-ch13}
+% ============================================================
+
+在 13.2 至 13.3 节的评测中，我们看到了评测上的明显落差：当前世界模型在 L0--L3（视觉、物理常识）上取得了长足进步，但在 L4 动作干预，以及 L5--L7 的结果保真、策略排序与策略优化上，依然频繁失败。L4 可以开环完成；闭环执行与规划效用属于决策效用证据，L7 看策略优化。这些失败并非单纯因为“模型不够大”或“数据不够多”，而是源于现有建模范式在底层机制上的四个根本性缺陷。本节将跳出具体架构，把这四个挑战收敛为“挑战--评测缺口--设计目标”的框架。
+
+\subsection{挑战一：持续状态核（Persistent State Core）的缺失}
+\label{sec:challenge-state-core-ch13}
+
+\textbf{什么是持续状态核？}
+在经典的物理引擎或 POMDP（部分可观测马尔可夫决策过程）中，无论智能体是否观测，环境中的物体都存在一个绝对的隐状态（如坐标、速度）。然而，当前基于视频生成的世界模型，其本质是“给定历史观测，预测下一帧像素”。当相机移开（无观测）时，模型就没有动力去维持该物体的状态，导致在相机转回时，物体发生形变、位置漂移甚至凭空消失。WRBench 将这一现象诊断为只保持相邻画面连贯的跟踪镜头\cite{wrbench2026}。
+
+\textbf{数学根源}：
+标准自回归模型试图拟合的是 \(p(o_{t+1} \mid o_{\le t}, a_{\le t})\)。在这个条件概率中，未被像素捕捉的隐状态 \(s_t\) 被边缘化了。如果没有显式的三维几何先验或物理守恒约束，网络自然会选择“遗忘”视野外的事物以降低计算代价。
+
+\textbf{应对方向}：将世界模型的表征从“2D 图像序列”升级为“内蕴三维状态（如 3D 高斯、体素）”，并强制网络在时间演化中遵守刚体变换与状态延续法则。
+
+\subsection{挑战二：长时程一致性与误差累积（Error Accumulation）}
+\label{sec:challenge-long-horizon-ch13}
+
+这是当前自回归世界模型（无论是视频生成还是 JEPA 潜在预测）最突出的困难之一。开环推演缺少真实状态锚定，早期偏差会成为后续预测的输入。误差随预测时域怎样增长，要用 \(\rho(H)\) 区分。图~\ref{fig:error-accumulation-ch13} 给出饱和、线性增长和指数发散的示意。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    axis/.style={->, thick, black!70, >=Stealth},
+    sat/.style={very thick, black!55},
+    lin/.style={very thick, structurecolor},
+    quad/.style={very thick, orange!80!black},
+    expo/.style={very thick, red!70}
+  ]
+    \draw[axis] (0,0) -- (7.7,0) node[right, font=\footnotesize] {预测时域 \(H\)};
+    \draw[axis] (0,0) -- (0,5.35) node[above, font=\footnotesize] {多步误差 \(\mathcal{E}(H)\)};
+    \foreach \x/\t in {1.7/短, 3.9/中, 6.1/长} {
+      \draw[black!70] (\x,0.08) -- (\x,-0.08);
+      \node[font=\scriptsize, below] at (\x,-0.08) {\t};
+    }
+    \foreach \y/\t in {1.4/低, 2.8/中, 4.2/高} {
+      \draw[black!70] (0.08,\y) -- (-0.08,\y);
+      \node[font=\scriptsize, left] at (-0.08,\y) {\t};
+    }
+
+    \draw[sat, domain=0.15:7.0, samples=60] plot (\x, {1.35*(1-exp(-0.85*\x))});
+    \draw[lin, domain=0.15:7.0, samples=40] plot (\x, {0.38*\x});
+    \draw[quad, domain=0.15:7.0, samples=50] plot (\x, {0.075*\x*\x});
+    \draw[expo, domain=0.15:7.0, samples=60] plot (\x, {0.12*(exp(0.52*\x)-1)});
+
+    \node[font=\scriptsize, text=black!60, anchor=west] at (7.15, 1.35) {\(\rho\to 1\) 饱和};
+    \node[font=\scriptsize, text=structurecolor, anchor=west] at (7.15, 2.66) {\(\rho\to 2\) 平方误差线性增长};
+    \node[font=\scriptsize, text=orange!80!black, anchor=west] at (7.15, 3.68) {\(\rho\to 4\) 范数线性增长};
+    \node[font=\scriptsize, text=red!70!black, anchor=west] at (7.15, 4.55) {\(\rho\) 随 \(H\) 变大：指数发散};
+    \node[font=\scriptsize, text=black!60] at (3.5, -0.78) {曲线为示意，不是实测误差};
+  \end{tikzpicture}}
+  \caption{长时程推演中的多步误差增长示意。\(\mathcal{E}(H)=\mathbb{E}[\|s_H-\hat s_H\|^2]\)，\(\rho(H)=\mathcal{E}(2H)/\mathcal{E}(H)\)。\(\rho\to 1\) 表示误差饱和；\(\rho\to 2\) 表示平方误差随时域近似线性增长；\(\rho\to 4\) 表示范数线性增长；\(\rho\) 随 \(H\) 继续变大表示指数发散。曲线只表示这四种增长，横轴和纵轴只标短、中、长与低、中、高。}
+  \label{fig:error-accumulation-ch13}
+\end{figure}
+
+\textbf{量化评估}：
+我们可以定义误差增长率 \(\rho = \mathcal{E}(2H) / \mathcal{E}(H)\) 来衡量。\(\rho\to 1\) 表示误差饱和；\(\rho\to 2\) 表示平方误差随时域近似线性增长；\(\rho\to 4\) 表示范数线性增长；\(\rho\) 随 \(H\) 继续变大表示误差指数发散。
+
+\textbf{应对方向}：目前的缓解手段主要包括：(1) 引入\textbf{分层时序建模}（如慢系统定宏观计划，快系统管微观动作）；(2) 在推理阶段动态引入真实观测锚点（如 LingBot-VA 在执行后编码真实观测，再做一次前向动力学，并把这次由反馈锚定的预测写入 KV cache，替换过时的预测）；(3) 利用\textbf{模型预测控制（MPC）}，只执行第一步并不断重新规划。
+
+\subsection{挑战三：因果结构与物理约束的嵌入}
+\label{sec:challenge-causality-ch13}
+
+大语言模型和现有的视频模型容易学到相关、却难以稳定做因果推演。第13.1节已引《State of World Models 2026》说明评测基准仍然不成熟\cite{stateofworldmodels2026}。模型很容易学到“风吹树叶动”的\textbf{相关性}，但如果一阵强风吹过，细枝被吹断（\textbf{因果}），模型往往无法正确推演断枝掉落的轨迹。
+
+\textbf{为什么难以嵌入物理约束？}
+在纯数据驱动的网络中，物理定律（如质量守恒、动量守恒）被隐藏在数以亿计的权重中。要在生成过程中强制执行这些定律，通常有两种路径：
+\begin{enumerate}
+  \item \textbf{软约束（Soft Constraints）}：在损失函数中增加物理惩罚项。例如，\(\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{MSE}} + \lambda \mathcal{L}_{\text{physics}}\)。Phys4D 用深度、运动、扭曲一致性和仿真四维轨迹对齐来提供这种约束\cite{lu2026phys4d}。动量和能量用于刚体评测。但这种方法的缺陷是，模型在遇到分布外场景时，往往会为了保住视觉逼真度而“放弃”物理惩罚。
+  \item \textbf{硬约束（Hard Constraints）}：将物理引擎作为可微分层嵌入神经网络，强制输出满足物理方程。虽然严谨，但计算成本极高，且难以处理复杂的流体或软体形变。
+\end{enumerate}
+
+\textbf{应对方向}：在潜空间中寻找规律，而不是在像素空间施加物理约束。例如，利用 JEPA 范式在抽象表征空间提取不变量，或者用辛积分推进潜状态，每一步保持相空间体积（如 LeHami）。对守恒系统，能量误差有界。
+
+\subsection{挑战四：跨尺度建模（Cross-scale Modeling）}
+\label{sec:challenge-cross-scale-ch13}
+
+真实世界是高度多尺度的：宏观层面，自动驾驶需要百米的全局视野；微观层面，机器人抓取需要毫米级的接触几何。现有的世界模型往往只能针对单一尺度进行优化。
+\begin{itemize}
+  \item \textbf{空间尺度爆炸}：如果要生成行星级的地形（如 MetaEarth3D），分辨率极低；如果为了看清叶片纹理而保持高分辨率，显存需求会迅速超出预算。
+  \item \textbf{时间尺度跨度}：大气环流的变化以小时计，而机械臂碰撞以毫秒计。统一的时间步长无法同时满足两者的需求。
+\end{itemize}
+
+\textbf{应对方向}：引入\textbf{层次化数据结构}（如八叉树、多分辨率哈希网格）与\textbf{多尺度生成模型}。例如 WonderZoom 提出的尺度自适应高斯曲面元，使用户可以在同一场景中平滑放大微观细节，而背景依然保持宏观轮廓\cite{cao2026wonderzoom}。
+
+\subsection{挑战与设计目标的映射：跨越前后章的桥梁}
+\label{sec:challenges-mapping-ch13}
+
+表~\ref{tab:challenges-mapping-ch13} 将四项建模挑战，以及决策效用不足这一评测缺口，与前面各章的架构和评测基准对应起来。读者在后续研究中遇到这些挑战时，应能通过该表迅速定位到对应的技术路线与评测基准。
+
+\begin{table}[htbp]
+  \caption{四项建模挑战、决策效用不足这一评测缺口，以及技术设计目标的映射}
+  \label{tab:challenges-mapping-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.22\textwidth}p{0.26\textwidth}p{0.26\textwidth}}
+  \toprule
+  \textbf{核心挑战} & \textbf{评测缺口（在哪暴露）} & \textbf{设计目标与应对架构} & \textbf{全书对应章节} \\
+  \midrule
+  持续状态核缺失 & 相机重访一致性差（WRBench） & 引入显式 3D/4D 表征，强制状态延续 & 第5、8、13章 \\
+  长时程误差累积 & 滚动误差随时间指数爆炸 & 分层时序、MPC 滚动、真实观测锚定 & 第4、7、10章 \\
+  因果与物理脱节 & 物理违规、反事实响应失效 & 物理引擎嵌入、潜空间能量守恒约束 & 第2、6、8章 \\
+  跨尺度建模困难 & 宏观/微观无法兼顾，显存需求迅速超出预算 & 多分辨率哈希网格、层次化动态建模 & 第7、8章 \\
+  决策效用不足 & 开环指标高，闭环成功率低 & 引入 RL 后训练、动作条件化架构 & 第10、11、13章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+% ============================================================
+\section{从专家模型到通用世界模型的技术路线图}
+\label{sec:roadmap-ch13}
+% ============================================================
+
+在 13.7 节中，我们剖析了阻碍世界模型走向实用的四项尚未解决的能力（持续状态核、长时一致性、因果物理约束、跨尺度）。面对这些挑战，当前研究仍以面向特定领域的专家模型为主，通用世界模型尚未实现。
+
+2026 年发表的综述《From Specialist to Generalist》明确指出：“尽管有向通用架构演化的趋势，但专用和通用范式注定共存，这源于控制任务所需的高精度与开放式环境所需的广泛适应性之间的根本权衡”\cite{fromspecialisttogeneralist2026}。本节将梳理从专家走向通用的演化路径，并给出实现这一跨越的关键技术堆栈。
+
+\subsection{当前现状：繁荣的专家模型孤岛}
+\label{sec:specialist-models-ch13}
+
+当前的世界模型几乎全部是\textbf{“专家模型”}，即针对特定领域、特定物理规律甚至特定本体设计的模型。它们在本领域表现突出，离开设定范围后性能明显下降。
+
+如表~\ref{tab:expert-models-ch13} 所示，游戏、视频生成、机器人操作和自动驾驶各自演化出了参数量庞大、架构各异的代表模型。例如，Sora 2 能够在像素层面模拟出极其逼真的通用光影与流体，但它缺乏物理接触的精确几何；GAIA-2 能较好保持交通逻辑与多视角一致性，但无法用来教机械臂抓取；DreamZero 能够在机器人本体上实现高精度的 7Hz 闭环操作，却无法直接生成电影级的自然风景。
+
+\begin{table}[htbp]
+  \caption{当前专家世界模型的领域分布与核心壁垒}
+  \label{tab:expert-models-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.15\textwidth}p{0.16\textwidth}p{0.26\textwidth}p{0.25\textwidth}}
+  \toprule
+  \textbf{代表模型} & \textbf{领域} & \textbf{核心能力} & \textbf{通用化瓶颈} \\
+  \midrule
+  Sora 2 & 视频生成 & 极高视觉保真、长视频生成 & 缺乏三维几何一致性、无动作接口 \\
+  Genie 3 & 交互式环境 & 实时 24 FPS、长时记忆机制 & 局限于虚拟环境，缺乏真实物理属性 \\
+  GAIA-2 & 自动驾驶 & 多视角一致性、交通逻辑 & 依赖车载视角，无法跨具身迁移 \\
+  DreamZero & 机器人操作 & 零样本泛化、端到端动作生成 & 高度依赖特定机器人的动作空间与数据 \\
+  DreamerV3 & 控制/游戏 & 从像素学习；同一套超参数覆盖 150 多个任务，探索能力强 & 更换领域或本体后仍需重新训练 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{三阶段演进路线：从专用模型到通用模型}
+\label{sec:evolution-path-ch13}
+
+要实现通用世界模型，必须跨越泛化能力的鸿沟。学术界与工业界普遍认为，这一演进将经历三个明确的阶段。
+
+\subsubsection{阶段一：跨任务泛化（Cross-Task Generalization）}
+这一阶段的目标是让世界模型在\textbf{同一领域内的不同任务}之间泛化。这是当前部分先进模型已经达到的状态。
+其中最具代表性的是 \textbf{DreamerV3}。在它之前，强化学习模型往往针对一个特定游戏需要调参训练一次。而 DreamerV3 通过引入 symlog 变换、two-hot 分布回归和稳健的归一化技术，使用同一套架构和超参数，在涵盖连续控制、Atari 游戏、DMLab 等领域的 150 多个任务上取得了强性能\cite{hafner2023mastering}。
+DreamerV3 在 Atari、DMLab 和 Minecraft 上直接从像素学习。同一套超参数覆盖这些任务。更换领域、机器人或动作接口后，需要重新训练。
+
+\subsubsection{阶段二：跨领域与跨具身泛化（Cross-Domain Generalization）}
+第二阶段要求世界模型打破任务边界，实现\textbf{跨领域（如从自动驾驶到室内导航）和跨具身（如从双臂机械臂到四足机器人）}的泛化。
+当前一条主要技术路线是 \textbf{World Action Model (WAM)} 范式。WAM 通过统一预测性状态建模与动作生成，试图建立一套通用的物理表征空间。例如，DreamZero 在带动作的 AgiBot 遥操作数据上预训练，再用约 30 分钟新本体 play data 做适应，就能实现跨具身泛化。论文报告了 7 Hz 控制和 RoboArena 评测代码\cite{ye2026dreamzero}。
+跨领域泛化的核心挑战在于\textbf{“动作接口的统一”}。不同本体的关节自由度、动力学响应完全不同，如何在同一个潜在空间中表达这些异构动作，仍是亟待解决的难题。
+
+\subsubsection{阶段三：通用世界模型（General World Model）}
+第三阶段指向通用世界模型：它能在新领域、新任务和新本体上做零样本或少样本推理。这要求持续状态核、因果与物理约束、长时程稳定性和跨尺度建模都明显强于当前系统。目前尚未实现。
+
+\subsection{关键支撑技术：通用世界模型技术栈}
+\label{sec:enabling-tech-stack-ch13}
+
+要将上述三阶段路线走通，依赖单一算法的突破是不够的。结合前文所述，我们需要构建一个从底层算子到顶层评测的完整\textbf{技术堆栈}（如图~\ref{fig:tech-stack-ch13} 所示）。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    layer/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                  fill=structurecolor!10, minimum width=12cm, minimum height=1.2cm,
+                  align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor!80, >=Stealth}
+  ]
+    \node[layer, fill=third!15] (app) at (0, 8.4) {\textbf{应用层}：全自动驾驶、通用人形机器人、混合现实仿真};
+    \node[layer, fill=second!15] (eval) at (0, 6.3) {\textbf{评测层}：闭环任务成功率、持续状态核验证、L0--L7 阶梯};
+    \node[layer, fill=orange!15] (unified) at (0, 4.2) {\textbf{认知层}：统一动作接口、因果推理注入、物理能量守恒约束};
+    \node[layer] (seq) at (0, 2.1) {\textbf{表征层}：跨尺度哈希网格、持续状态维护、多模态融合表征};
+    \node[layer, fill=structurecolor!20] (infra) at (0, 0) {\textbf{基础层}：JEPA 联合嵌入、SSM 高效序列建模、自监督学习};
+
+    \draw[arrow] (infra) -- (seq);
+    \draw[arrow] (seq) -- (unified);
+    \draw[arrow] (unified) -- (eval);
+    \draw[arrow] (eval) -- (app);
+  \end{tikzpicture}}
+  \caption{通用世界模型的技术堆栈。从底层的生成与序列架构，到顶层的应用落地，每一层都包含应对 13.7 节挑战的关键技术。}
+  \label{fig:tech-stack-ch13}
+\end{figure}
+
+在这个技术堆栈中，有三项技术是跨越阶段的核心引擎：
+\begin{enumerate}
+  \item \textbf{统一表征学习}：这是解决“跨具身”难题的钥匙。如果我们能将不同机器人的视觉、触觉和动作，映射到一个由基础视觉模型（如 VLM 或 JEPA）主导的统一潜空间中，模型就不必为每一个新本体重新学习物理规律。
+  \item \textbf{持续状态核}：持续状态核更依赖可在观测中断时继续演化的内部状态。一种常见做法是引入 3D/4D 几何表示，并用图结构维持实体关系，使对象离开视野后其占据状态仍被保留。
+  \item \textbf{物理约束与因果推理的落地}：除在损失中加入物理惩罚外，也可把可微物理层接入网络，使中间状态满足相应的运动方程。刚体假设对流体和软体并不充分。
+\end{enumerate}
+
+最后，任何技术的演进都离不开\textbf{闭环评测体系}。正如 13.1 节和 13.2 节所强调的，若评测仍停留在开环视觉指标（L0–L3），就很难检验动作干预（L4）、结果保真（L5）、策略排序（L6）以及策略优化（L7）。建立标准化、可复现的闭环基准，用 World-in-World 检验任务成功率\cite{zhang2026worldinworld}，用 ProWorld 检验策略排名相关性\cite{proworld2026}，是实现通用模型不可或缺的基础设施。
+
+% ============================================================
+\section{安全、伦理与治理}
+\label{sec:safety-ethics-ch13}
+% ============================================================
+
+世界模型一旦从实验室走入真实物理世界，其带来的风险远高于纯粹的数字 AI（如语言模型）。语言模型的失误可能产生虚假信息，而世界模型指导的自动驾驶或手术机器人一旦失误，可能造成严重人身伤害。因此，世界模型的治理与安全不仅是技术问题，更是社会与法律的底线问题。
+
+\subsection{威胁模型与失效代价}
+\label{sec:threat-model-ch13}
+
+传统的软件安全威胁（如代码漏洞）同样存在于世界模型系统中，但更致命的是源于\textbf{机器学习特性}的威胁。结合全书的“模型偏差”主线，我们将其归纳为五类：
+\begin{enumerate}
+  \item \textbf{数据投毒与后门（Data Poisoning）}：世界模型高度依赖大规模互联网视频或遥操作数据。如果恶意攻击者在开源视频（如 YouTube）中混入了专门设计的触发样本，模型可能在遇到特定场景（如某面特定颜色的墙）时，输出灾难性的动作（如突然右转撞墙）。
+  \item \textbf{对抗样本与传感器欺骗（Adversarial Attacks）}：在摄像头上贴一个精心设计的贴纸，或在 LiDAR 照射区域放置特定材质的反光板，可能导致世界模型对距离或物体类别产生严重误判。
+  \item \textbf{复合误差与级联崩溃（Cascading Failures）}：13.7 节讨论的长时程发散。当系统处于 OOD（分布外）边缘时，微小的预测误差可能被递归放大，导致整个闭环系统在几秒钟内丧失稳定性。
+  \item \textbf{目标误泛化（Goal Misgeneralization）}：世界模型在学习过程中可能学到了错误的因果关联（如“只要不踩油门就不会撞车”），在进入新环境时，这种策略会导致车辆永久停滞，或者为了避开虚假障碍物而冲入逆行道。
+  \item \textbf{在线更新劫持}：13.5 节介绍了测试时训练（TTT）和 AdaJEPA 等在线自适应机制。如果攻击者能向模型输入经过精心构造的“环境反馈”（如伪造的预测残差），就能通过在线梯度更新改写模型参数，使其在不知不觉中改变行为。
+\end{enumerate}
+
+\subsection{全生命周期的风险治理框架}
+\label{sec:risk-lifecycle-ch13}
+
+要应对上述安全威胁，依靠单一的技术模块是不够的。必须建立覆盖\textbf{设计—训练—评测—部署—监控}的全生命周期风险治理框架。
+
+\begin{table}[htbp]
+  \caption{世界模型全生命周期的风险治理}
+  \label{tab:lifecycle-governance-ch13}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.36\textwidth}p{0.36\textwidth}}
+  \toprule
+  \textbf{阶段} & \textbf{核心任务} & \textbf{治理手段（技术+流程）} \\
+  \midrule
+  设计阶段 & 确立安全边界，并限制动作空间 & 限制自车/机器人的最大加速度、角速度；设计基于规则的安全底线层（Safety Shield） \\
+  训练阶段 & 剔除有毒数据，防止过拟合 & 数据来源审计（清理来源不明或未授权数据）；加入对抗样本训练与数据增强 \\
+  评测阶段 & 极端场景的系统性压测 & 引入 L0-L7 阶梯；采用与任务匹配的闭环评估，例如 HUGSIM 或 World-in-World；规定对抗自博弈的测试覆盖率 \\
+  部署阶段 & 边缘端执行时的硬性保护 & 硬件级别的紧急制动切断机制；限制单步推理延迟，超时立即降级 \\
+  监控阶段 & 在线漂移检测与快速回滚 & OOD 置信度监控；虚拟评估/真实执行成功率对比；一旦触发阈值，回滚至上一个安全版本 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{监管、审计与哲学反思}
+\label{sec:regulation-philosophy-ch13}
+
+2026 年，全球对 AI 的监管正在从“软法”走向“硬法”。机动车自动驾驶走车辆型式认证。欧盟《AI 法案》把法规 2018/858 和 2019/2144 列入附件一 B 部分。对这类产品，法案直接适用的主要是高风险分类条款，数据治理、透明度和人类监督等要求通过型式认证法规落实。CSD-WM 讨论的监管背景是：GRVA 建议 WP.29 在 2026 年审议自动驾驶系统全球技术法规草案，安全案例需要用结构化证据说明系统不会带来不合理风险\cite{csdwm2026}。
+
+这就要求我们在架构层面内建可审计性（见第 11章 CSD-WM 的探讨）。模型不能仅仅是给出一个黑盒的轨迹，它必须能够回答：“我为什么选择了这条轨迹？我看到了什么物体？我的预测置信度是多少？”如果世界模型的潜在表征将道路几何、天气条件与行人动作纠缠在一起，工程师将无法证明它的安全性。
+
+\textbf{人类监督与责任归属}：在发生事故时，责任在开发预测引擎的模型厂商，还是在未能及时接管的人类驾驶员？这不仅是法律问题，更直接影响系统的设计哲学：我们在部署时，必须设置明确的“人类接管边界”（Handover Protocol），当模型的不确定性（Epistemic Uncertainty）超过阈值时，系统必须明确地向人类发出警报，并在规定时间内完成控制权交接。
+
+\textbf{哲学反思：理解还是拟合？}：更深层次的伦理问题在于，世界模型真的“理解”世界吗？当 Sora 或 Dreamer 能生成极其逼真的物理视频时，我们是否应该将其视为具有“常识”的实体？本书的立场是：当前的世界模型依然是基于统计相关性的复杂函数拟合，它们缺乏对因果结构的真正干预能力，也缺乏对自身知识边界的意识。安全关键系统需要可审计的人类监督，以及在必要时中断并接管控制权。这是部署中的工程与责任要求。
+
+% ============================================================
+\section{本章小结}
+% ============================================================
+
+本章系统讨论了世界模型走向真实物理世界所必须跨越的三道门槛：\textbf{如何科学评测、如何安全部署、如何走向通用}。
+
+在\textbf{评测}方面（13.1-13.3 节），我们指出世界模型的评测困难源于“工件质量”与“决策效用”的混淆。为此，本章建立了统一的三维评测框架：\textbf{L0-L7 阶梯}回答“评到多强”，从视觉合理性（L0）逐级深入至策略优化（L7），其中 L4（动作条件化）是分水岭；\textbf{五维能力框架}回答“评什么”，刻画了预测、物理、泛化、决策与效率之间的张力；\textbf{代表性基准}提供实战工具。通过对视频生成、具身驾驶与 3D/4D 基准的深度剖析，以及闭环评测的误差演化分析，我们得出了一个核心结论：\textbf{开环的高分说明不了闭环表现，对决策型用法，闭环任务成功率是检验效用的关键证据之一}。
+
+在\textbf{部署}方面（13.4-13.6 节），我们揭示了边缘端部署的“不可能三角”，即高保真、低延迟与受限内存无法同时兼得。为此，工程上同时使用高效推理、测试时训练和持续学习，使模型在部署后继续适应分布偏移。扩大能力时，带动作的交互数据往往比参数规模更紧缺，高质量的动作-观测交互数据飞轮远比盲目堆叠参数有效。
+
+在\textbf{未来展望与安全治理}方面（13.7-13.9 节），我们归纳了限制当前模型的四项尚未解决的能力：持续状态核缺失、长时程误差累积、因果与物理脱节、跨尺度建模困难。为了跨越这些挑战，我们提出了从“单任务专家”走向“通用世界模型”的三阶段演化路线，并剖析了安全风险生命周期与法律监管底线。本章强调：真正的通用世界模型，不应仅仅是一个生成逼真画面的黑盒，而应是一个具备物理常识、因果推理能力且安全可审计的“认知引擎”。
+
+最后，回顾全书，从第 1章的心智模型起源，到第 13章的评测治理，可以看到世界模型从概念走向理论、从纯预测模型走向具身决策核心。世界模型的核心矛盾在于：\textbf{我们期望它像物理引擎一样严格遵守因果守恒，同时又期望它像人类大脑一样具备灵活泛化与常识；而这两者之间，横亘着数据、算力与物理真实性的巨大鸿沟}。作为一本教材，本书并不旨在提供一个万能的终极解法，而是希望为读者建立起一套完整的概念地图与技术工具箱。当读者在未来的科研或工程实践中，面对一个全新的世界模型架构时，可以用本书的“六轴分类框架”、“L0-L7 阶梯”与“失败模式诊断表”，看清它的坐标、能力和关键缺陷。
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 世界模型评测为何会产生“感知--功能差距”？请结合 L0-L7 阶梯与五维能力框架，说明为什么“视觉质量不等于任务能力”。
+  \item[\textbf{[基础]}] 为什么说 L4（动作条件化）是评测的“分水岭”？一个在开环预测（L1）上表现优异的模型，如果在 L4 上失败，会导致什么后果？
+  \item[\textbf{[基础]}] 请用“能力维度 \(\times\) 证据阶梯 \(\times\) 基准”解释 L0-L7、五维框架和代表性基准的正交关系，并举例说明如何为“家庭服务机器人抓取”任务构建最小评测报告。
+  \item[\textbf{[基础]}] 开环评测与闭环评测的根本区别是什么？为什么闭环评测会出现严重的误差累积？请结合闭环在线规划的架构（Propose-Simulate-Revise）说明。
+  \item[\textbf{[基础]}] 部署世界模型时面临的“不可能三角”是什么？请结合边缘端硬件限制，说明为什么实时高频控制与高保真长时推演会发生冲突。
+  \item[\textbf{[基础]}] 对比“数据合成引擎”、“环境代理”与“机器人大脑”三种具身世界模型角色。它们在实时性要求、闭环耦合度与动作保真度上存在怎样的结构性矛盾？
+  \item[\textbf{[基础]}] 什么是测试时训练（TTT）？它的“外部循环”与“内部循环”分别承担什么职责？AdaJEPA 如何在 MPC 闭环中做测试时适应，以及为何仍需防止灾难性遗忘？
+  \item[\textbf{[基础]}] 请简述高效推理技术的四大路径（极致压缩、特征缓存、步级蒸馏、软硬件协同），并解释为什么“步级蒸馏”（如 Flash-WAM）能实现约 23 倍加速。
+  \item[\textbf{[基础]}] 为什么扩大世界模型能力时，带动作的交互数据往往比单纯增加参数更紧缺？这与大语言模型（LLM）的缩放律有何区别？这对研发团队的算力与数据策略有何启示？
+  \item[\textbf{[基础]}] 什么是“持续状态核”？WRBench 是如何设计测试来暴露当前模型在未被观测时发生状态漂移的？
+  \item[\textbf{[基础]}] 为什么长时程推演中的微小误差会导致最终的物理崩溃？请结合自回归模型的 \(p(o_{t+1} \mid o_{\le t}, a_{\le t})\) 结构进行数学分析。
+  \item[\textbf{[思辨]}] 请用表~\ref{tab:failures-mapping-ch13} 的全景映射表，分析第 3–12 章中任意三章的失败模式。说明为什么这些架构在 L0-L3 上的成就，往往掩盖了它们在 L4-L7 上的深层缺陷。
+  \item[\textbf{[思辨]}] 从“专家模型”走向“通用世界模型”必须经历哪三个阶段？要实现跨具身泛化，统一表征学习需要解决哪些关键难点？
+  \item[\textbf{[实现]}] 请自行设计一个小规模的“视频生成模型”和“闭环控制模型”。分别测试它们在 L0（视觉）、L3（物理）和 L7（策略优化）上的表现。尝试通过修改损失函数（如引入物理惩罚或动作条件），观察用世界模型优化策略后真实环境成功率是否提升，并说明这与“感知-功能差距”的关系。
+  \item[\textbf{[思辨]}] 回顾全书，如果让你为“通用世界模型”下一个严格的定义，并为其设计一套最理想（不计算力成本）的评测方案，你会怎么做？这距离现实最大的差距在哪里？
+\end{problemset}
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

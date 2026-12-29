@@ -1,0 +1,2455 @@
+% 第11章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{自动驾驶世界模型}
+\label{ch:autonomous-driving}
+\begin{refsection}
+
+\begin{introduction}
+  \item 自动驾驶世界模型的核心作用与三个设计轴：对齐、生成—决策耦合、评估
+  \item 驾驶场景生成：四类生成路线与自回归—扩散的机制趋同
+  \item GAIA 系列：从 GAIA-1 到 GAIA-2 的可控多视角生成
+  \item 驾驶世界模型的鲁棒性分析与渐进鲁棒性框架
+  \item 闭环仿真与多轴评估：HUGSIM、WorldLens 与 NAVSIM v2
+  \item 决策对齐的端到端世界模型：从潜在预测到规划形塑表征
+  \item 自动驾驶 WAM/WAIM：DAWN 与可诊断的世界-动作交互
+  \item 前沿挑战与开放问题
+  \item 本章小结
+\end{introduction}
+
+\begin{note}
+\textbf{本章会反复用到的四个词。}
+\begin{itemize}
+  \item \textbf{WAIM}（World-Action Interactive Model，世界-动作交互模型）：推理时，世界预测约束动作，更新后的动作假设再回写并修正下一轮世界预测。第 11.7 节展开。
+  \item \textbf{chunk}（时间块）：连续若干帧组成的一段视频。块内各帧可以一起生成，块与块之间按时间先后推进。第 11.2.5 节讨论自回归与扩散如何按时间块结合。
+  \item \textbf{PDMS}（PDM Score，Predictive Driver Model Score）：NAVSIM v1\cite{dauner2024navsim} 的综合驾驶分，名称来自 Predictive Driver Model。先检查有没有责任碰撞、有没有驶出可行驶区域，再综合路线进度、碰撞时间和舒适度。分数越高，这段伪仿真里的驾驶表现越好。
+  \item \textbf{HD-Score}（HUGSIM Driving Score，HUGSIM 驾驶得分）：HUGSIM 闭环仿真的综合分。它先在各时刻综合无碰撞、可行驶区域、碰撞时间和舒适度，再对整段仿真取平均，最后乘以路线完成比例。
+\end{itemize}
+\end{note}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{作用与定位}：说明世界模型在自动驾驶中承担的三种核心作用，并能用三个设计轴定位一项驾驶世界模型工作；
+  \item \textbf{生成机制}：区分驾驶场景生成的四类路线，解释 2026 年自回归结构与扩散生成按时间块（chunk）结合的技术动因；
+  \item \textbf{评估范式}：理解从开环精度到闭环任务成功率、再到多轴分轴诊断的评估升级线，能说明 WorldLens 与 NAVSIM v2 各自解决了什么缺陷；
+  \item \textbf{决策对齐}：比较第一代“潜在世界模型 + 规划”与第二代“决策对齐的未来表征”，说明后者在哪个环节上改变了未来表征的使用方式；
+  \item \textbf{交互建模}：区分 WAM 与 WAIM 的双向交互关系，说明 DAWN、SimVTA、FFDC-WAM 和 ReWAM 各自在监督信号、架构约束和诊断判据上的贡献；
+  \item \textbf{偏差与诊断}：说明“乐观偏差”与“开环-闭环鸿沟”如何体现自动驾驶特有的模型偏差，并能给出诊断指标。
+\end{itemize}
+
+\vspace{0.5\baselineskip}
+第10章讨论了世界模型在具身智能中的应用，重点介绍了 VLA 模型和 World Action Model 如何将世界建模与动作生成统一起来。具身智能强调智能体与物理环境的实时交互，而自动驾驶则是具身智能在交通场景中的典型应用，且面临更为严苛的安全性和实时性要求。
+
+自动驾驶系统需要在高度复杂和动态的交通环境中执行实时感知、预测和规划。传统的模块化自动驾驶系统将感知、预测、规划和控制拆分为独立的子系统，虽然工程上易于调试，但模块间的信息损失和误差累积限制了系统在长尾场景中的表现。近年来，自动驾驶正从碎片化的模块化管线向更集成的系统级架构演进，感知—预测—规划—控制的协同优化成为趋势。世界模型在这一演进中扮演着关键角色：它通过将高维传感器输入压缩为紧凑的潜在状态，连接感知、预测和决策，为自动驾驶提供了一种面向系统的建模范式\cite{liu2026lwmsurvey}。
+
+本章先说明世界模型在自动驾驶里承担的三种作用，再进入具体方法和数字。三种作用是：用鸟瞰图（BEV）或占据栅格把多视角传感器信息收成统一的空间表征；做轨迹预测，推演自车和周围交通参与者接下来会怎样行动；用生成的突发路况检查系统在少见场景里是否仍然安全。具体协议和数字放到对应小节：GAIA-2 的可控多视角生成见第 11.3 节，PerlAD 与 Bench2Drive 的闭环得分见第 11.5 节，World4Drive 的开环数字见第 11.6 节，WorldLens 的分轴评估见第 11.5 节，DAWN 的世界-动作交互见第 11.7 节。
+
+这三种作用对应三类具体任务：
+\begin{itemize}
+  \item \textbf{场景理解}：把多视角图像投影成鸟瞰图（Bird's Eye View, BEV），或离散成三维占据栅格，得到道路、车辆和障碍物的统一空间表征；
+  \item \textbf{行为推理}：预测自车与周围车辆、行人、骑行者的未来轨迹，也就是轨迹预测；
+  \item \textbf{安全验证}：用生成的突发场景，检查系统在少见情况下是否仍然安全。
+\end{itemize}
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：从场景生成到决策对齐的自动驾驶世界模型}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+本章沿“作用与设计轴—场景生成—案例—鲁棒性—评估—端到端—世界-动作交互模型（WAIM）—挑战”展开。第11.1节给出自动驾驶世界模型的三种核心作用与三个设计轴。第11.2节介绍驾驶场景生成的四类路线，并讨论自回归与扩散融合的新趋同。第11.3节以 GAIA 系列为例说明可控多视角生成。第11.4节分析鲁棒性问题与渐进鲁棒性框架。第11.5节讨论闭环仿真与多轴评估的方法论转变。第11.6节梳理决策对齐的端到端世界模型的代际演进。第11.7节介绍 DAWN 世界-动作交互模型及其可诊断延伸。第11.8节总结前沿挑战。第11.9节为本章小结。
+\end{tcolorbox}
+
+\textbf{本章定位与主线。} 按第1章的界定，本章是具身智能在交通场景中的应用特例。自动驾驶的核心特点是\textbf{错误代价极高}（涉及生命安全）且\textbf{交互密度极大}（多智能体博弈）。按第2章的主线，自动驾驶世界模型有两种突出的模型偏差：\textbf{乐观偏差（Optimism Bias）}与\textbf{开环-闭环鸿沟}。乐观偏差指的是：仅用专家安全数据训练的世界模型，只学会了安全行驶，难以预测危险动作的后果。一旦闭环 RL 或规划器利用了这个盲区，风险会被放大。开环-闭环鸿沟则是 11.5 节的核心：开环预测误差小，并不等于闭环中不会发生碰撞。本章将在 11.5、11.6、11.8 节反复呼应这一主线。
+
+
+\section{自动驾驶世界模型的核心作用与设计轴}
+
+世界模型在自动驾驶中的核心作用可以概括为三个层面：场景理解与表征学习、未来状态预测与行为推理、以及安全验证与闭环测试。这三个层面与第10章中具身智能世界模型的三种角色（数据合成引擎、环境代理、机器人大脑）有对应关系，但针对自动驾驶场景具有更具体的表现形式。
+
+理解这三个层面的关键，不在于记住它们的名称，而在于看清它们各自\textbf{解决什么问题、依赖什么表征、受什么约束}。场景理解要回答的是“世界现在是什么样”，其核心困难在于如何把多视角二维图像提升为具有统一空间参考的三维或鸟瞰图表征；行为推理要回答的是“世界接下来会怎样”，其核心困难在于多智能体交互的因果性与反事实性；安全验证要回答的是“世界在极端情况下会怎样”，其核心困难在于如何在不牺牲真实性的前提下生成足够危险的长尾场景。三者共同构成自动驾驶世界模型的完整功能闭环，但它们的评价标准和失败模式并不相同。
+
+\begin{table}[htbp]
+  \caption{世界模型在自动驾驶中的三种核心作用}
+  \label{tab:ad-world-model-roles}
+  \centering
+  \small
+  \begin{tabular}{p{0.12\textwidth}p{0.24\textwidth}p{0.24\textwidth}p{0.20\textwidth}}
+  \toprule
+  \textbf{作用} & \textbf{核心问题} & \textbf{典型技术} & \textbf{核心约束} \\
+  \midrule
+  场景理解 & 世界现在是什么样？ & BEV、占据栅格 & 表征紧凑性、几何一致性 \\
+  行为推理 & 世界接下来会怎样？ & 轨迹预测、WM-MoE & 多智能体因果、反事实性 \\
+  安全验证 & 极端情况下会怎样？ & GAIA-2、对抗场景生成、闭环仿真 & 真实性、危险性、可复现性 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    role/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                 fill=structurecolor!10, minimum width=3.2cm, minimum height=1.6cm,
+                 align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    label/.style={font=\footnotesize, align=center, text=black!70}
+  ]
+    \node[role] (per) at (0,0) {\textbf{场景理解}\\BEV / 占据栅格};
+    \node[role] (pred) at (5.5,0) {\textbf{行为推理}\\多智能体预测};
+    \node[role] (safe) at (11,0) {\textbf{安全验证}\\对抗场景生成};
+
+    \draw[arrow] (per) -- node[above, font=\footnotesize] {场景表征} (pred);
+    \draw[arrow] (pred) -- node[above, font=\footnotesize] {仿真场景} (safe);
+
+    \node[label, below=0.3cm of per] {感知层};
+    \node[label, below=0.3cm of pred] {预测层};
+    \node[label, below=0.3cm of safe] {验证层};
+
+    \node[label, above=0.3cm of per, text=second] {第11.1.1节};
+    \node[label, above=0.3cm of pred, text=second] {第11.1.2节};
+    \node[label, above=0.3cm of safe, text=second] {第11.1.3节};
+  \end{tikzpicture}}
+  \caption{世界模型在自动驾驶中的三种核心作用及对应关系。场景理解将原始传感器输入压缩为结构化表征；行为推理预测多智能体的未来行为；安全验证生成对抗性场景进行闭环测试。}
+  \label{fig:ad-world-model-roles}
+\end{figure}
+
+
+\subsection{场景理解与表征学习}
+
+\subsubsection{为什么需要结构化中间表征}
+
+自动驾驶世界模型的首要任务是学习一个紧凑的、结构化的场景表征。但这里首先需要回答一个前置问题：\textbf{为什么不直接在原始图像上做预测？} 原因有三。第一，多视角相机图像存在视角冗余和透视畸变，同一物体在不同相机中的外观差异很大，直接在图像空间预测会使世界模型把容量浪费在视角一致性上，而不是场景动态上。第二，下游的预测和规划需要在一个统一的、具有度量尺度的空间中进行，而图像像素不具备度量意义。第三，驾驶场景具有强结构化的物理约束，包括道路是平面、车辆受运动学约束、物体之间存在遮挡关系，这些约束只有在结构化空间中才能被显式表达。
+
+因此，驾驶世界模型通常采用\textbf{结构化的中间表征}：鸟瞰图（Bird's Eye View, BEV）、占据栅格（Occupancy Grid, OG）或三维点云。三者的选择不是任意的，而是对应不同的几何保真度与计算成本权衡。如图~\ref{fig:bev-vs-occupancy-dim} 所示，BEV 把三维世界投影到二维平面，保留了道路拓扑和车辆位置，但丢失了高度信息；占据栅格保留完整三维几何，但存储和标注成本更高；点云与 LiDAR 传感器对齐，几何最精确，但稀疏无序、难以直接用于稠密预测。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    cell/.style={draw=black!30, minimum size=0.42cm, inner sep=0},
+    occ/.style={cell, fill=structurecolor!45},
+    free/.style={cell, fill=white},
+    road/.style={cell, fill=second!22},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \begin{scope}[shift={(-4.6,0)}]
+    \node[font=\small\bfseries, text=structurecolor] at (1.15, 2.3) {BEV 平面（2D）};
+    \foreach \i in {0,...,4} {
+      \foreach \j in {0,...,3} {
+        \node[free] at (\i*0.42, \j*0.42) {};
+      }
+    }
+    \foreach \i in {0,...,4} {
+      \node[road] at (\i*0.42, 0.84) {};
+      \node[road] at (\i*0.42, 1.26) {};
+    }
+    \node[occ] at (1.26, 1.26) {};
+    \node[occ] at (0.84, 0.84) {};
+    \node[occ] at (2.10, 1.26) {};
+    \node[lbl, text=structurecolor] at (1.0, -0.45) {高度信息丢失};
+    \node[lbl, text=structurecolor] at (1.0, -0.85) {遮挡关系退化};
+  \end{scope}
+  \draw[arr] (-0.9, 0.8) -- (0.5, 0.8) node[midway, above, lbl] {升维};
+  \begin{scope}[shift={(1.4,0)}]
+    \node[font=\small\bfseries, text=second!80!black] at (1.6, 2.3) {占据栅格（3D）};
+    \coordinate (P1) at (0,0);
+    \coordinate (P2) at (2.4,0);
+    \coordinate (P3) at (3.2,0.65);
+    \coordinate (P4) at (0.8,0.65);
+    \coordinate (P5) at (0,1.9);
+    \coordinate (P6) at (2.4,1.9);
+    \coordinate (P7) at (3.2,2.55);
+    \coordinate (P8) at (0.8,2.55);
+    \draw[thick, structurecolor!75] (P1) -- (P2) -- (P6) -- (P5) -- cycle;
+    \draw[thick, structurecolor!75] (P2) -- (P3) -- (P7) -- (P6);
+    \draw[thick, structurecolor!75] (P5) -- (P8) -- (P7) -- (P6);
+    \draw[dashed, structurecolor!40] (P1) -- (P4) -- (P3);
+    \draw[dashed, structurecolor!40] (P4) -- (P8);
+    \node[draw=black!30, fill=structurecolor!55, minimum size=0.24cm, inner sep=0] at (0.5,0.4) {};
+    \node[draw=black!30, fill=structurecolor!55, minimum size=0.24cm, inner sep=0] at (1.3,0.4) {};
+    \node[draw=black!30, fill=second!60, minimum size=0.24cm, inner sep=0] at (0.9,1.0) {};
+    \node[draw=black!30, fill=second!60, minimum size=0.24cm, inner sep=0] at (1.6,1.2) {};
+    \node[draw=black!30, fill=structurecolor!55, minimum size=0.24cm, inner sep=0] at (1.9,0.6) {};
+    \node[lbl, text=second!80!black] at (1.6, -0.45) {高度、遮挡完整保留};
+    \node[lbl, text=second!80!black] at (1.6, -0.85) {计算与标注成本高};
+  \end{scope}
+  \end{tikzpicture}}
+  \caption{BEV 平面与占据栅格的维度对比。BEV 将三维场景投影到二维平面，保留道路拓扑与车辆位置，但丢失高度信息与遮挡关系；占据栅格将空间离散化为三维体素，保留完整几何，但存储成本随分辨率呈三次方增长。}
+  \label{fig:bev-vs-occupancy-dim}
+\end{figure}
+
+\subsubsection{BEV 表征：两种投影范式}
+
+BEV 表征是自动驾驶世界模型中最常用的中间表示形式。它将多视角相机图像投影到统一的鸟瞰图空间，为感知、预测和规划提供一致的几何参考。BEV 把三维世界投影到二维平面，保留道路拓扑、车辆位置和运动方向，同时降低计算量。
+
+从二维图像生成 BEV 表征，存在两种根本不同的技术路线，它们的区别不只是实现细节，而是\textbf{对“深度”这一缺失变量的处理方式不同}。两种范式的结构对比如图~\ref{fig:bev-projections} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    blk/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, minimum width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    op/.style={rectangle, rounded corners, draw=second!80!black, thick,
+               fill=second!12, minimum width=2.2cm, minimum height=0.9cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+  \node[font=\small\bfseries, text=structurecolor] (titleL) at (0, 5.9) {(a) LSS：显式深度 + 自下而上};
+  \node[blk] (imgL) at (0, 4.7) {多视角图像};
+  \node[op] (depthL) at (0, 3.05) {逐像素深度分布\\41 维离散};
+  \node[blk] (frustumL) at (0, 1.4) {Lift：视锥点云};
+  \node[op] (splatL) at (0, -0.25) {Splat：按深度概率\\投影到 BEV};
+  \node[blk] (bevL) at (0, -1.9) {BEV 特征};
+  \draw[arr] (imgL) -- (depthL);
+  \draw[arr] (depthL) -- (frustumL);
+  \draw[arr] (frustumL) -- (splatL);
+  \draw[arr] (splatL) -- (bevL);
+  \node[lbl, left=0.15cm of depthL, text=second!80!black] {显式};
+  \node[lbl, right=0.15cm of splatL] {同格累加};
+  \node[lbl, right=0.15cm of bevL] {规划};
+
+  \draw[gray!40, thick, dashed] (3.6, 6.3) -- (3.6, -2.8);
+
+  \node[font=\small\bfseries, text=second!80!black] (titleR) at (7.2, 5.9) {(b) BEVFormer：可学习查询 + 自上而下};
+  \node[blk] (imgR) at (7.2, 4.7) {多视角图像特征};
+  \node[op] (queryR) at (7.2, 3.05) {BEV 查询（可学习）\\+ 可变形采样};
+  \node[blk] (crossR) at (7.2, 1.4) {空间交叉注意力};
+  \node[blk] (bevR) at (7.2, -0.25) {BEV 特征};
+  \node[op] (tempR) at (10.5, 1.4) {时间自注意力\\融合历史 BEV};
+  \draw[arr] (imgR) -- (queryR);
+  \draw[arr] (queryR) -- (crossR);
+  \draw[arr] (crossR) -- (bevR);
+  \draw[->, thick, second, dashed] (tempR) -- (crossR);
+  \node[lbl, left=0.15cm of queryR, text=second!80!black] {隐式深度};
+  \node[lbl, right=0.15cm of crossR] {稀疏采样};
+
+  \node[lbl, below=0.15cm of bevL, text=structurecolor] {深度误差直接传播};
+  \node[lbl, below=0.15cm of bevR, text=second!80!black] {几何错误难以诊断};
+  \end{tikzpicture}}
+  \caption{BEV 生成的两种投影范式。(a) LSS 先显式预测逐像素深度分布，再把同一 BEV 格子里的视锥特征加总，最后把模板轨迹投到代价图上选出规划轨迹，几何可解释但依赖深度精度；(b) BEVFormer 不显式估计深度，而是用可学习 BEV 查询和可变形注意力从图像特征中稀疏采样，并通过时间自注意力融合历史。}
+  \label{fig:bev-projections}
+\end{figure}
+
+\textbf{范式一：显式深度估计：LSS（Lift-Splat-Shoot）}\cite{philion2020lss}。LSS 的核心洞察是：二维像素对应的是三维空间中的一条射线，而不是一个点。要从这条射线上确定一个三维位置，必须知道深度。但单目图像本身不包含深度，LSS 的做法是让网络\textbf{显式预测每个像素的离散深度分布}。具体而言，LSS 在 4\,m 到 45\,m 范围内以 1\,m 为间隔设置 41 个离散深度值，网络为每个像素输出一个 41 维的概率分布，表示该像素属于各个深度的可能性。然后，将每个像素的特征向量与其 41 个深度假设做外积，得到一个“视锥点云”（frustum feature cloud）：每个像素被“提升”（Lift）为 41 个三维点，每个点携带该像素的特征和对应的深度概率。
+
+“提升”之后是“拍平”（Splat）。每个三维点根据其深度概率被加权，然后投影到 BEV 网格的对应位置。多个相机、多个像素可能落在同一个 BEV 格子上，LSS 先按格子编号排序，再对特征做累积求和，并在格子边界处作差，把落在同一格子里的点加总，得到每个 BEV 格子的特征向量。最后是“射击”（Shoot）：把一组模板轨迹投到 BEV 代价图上，按沿轨迹累加的代价选出规划轨迹。
+
+LSS 的关键贡献在于：它提供了一个\textbf{端到端可训练}的多传感器融合框架。传统方法先对每个传感器单独检测再做后处理融合，误差无法反向传播；LSS 直接输出融合后的 BEV 表征，使梯度可以从下游任务回传到图像编码器。但 LSS 的局限也同样明确：它的性能高度依赖深度估计的准确性，而单目深度估计在远距离、弱纹理和恶劣天气下并不可靠；41 个离散深度假设是人为设定的，无法自适应场景的深度范围。
+
+\textbf{范式二：可学习查询：BEVFormer}\cite{li2022bevformer}。BEVFormer 走的是另一条路：它\textbf{不显式估计深度}，而是让网络自己学习如何从图像特征中“查询”BEV 信息。BEVFormer 预定义一组网格形的 BEV 查询（BEV Queries），这些查询是可学习的参数，每个查询对应 BEV 平面上的一个空间位置。然后，通过\textbf{空间交叉注意力}（Spatial Cross-Attention），每个 BEV 查询只与其在相机视图中“感兴趣的区域”交互，聚合空间特征。
+
+这里的“感兴趣区域”由可变形注意力（Deformable Attention）确定：对于每个 BEV 查询，网络预测一组采样偏移量，在投影后的图像特征图上进行稀疏采样，而不是对全图做稠密注意力。这意味着 BEVFormer 的“深度”不是显式输出的，而是\textbf{隐含在查询与图像区域的对应关系中}。网络通过训练自己学会：哪个 BEV 位置应该关注哪个相机、哪个图像区域。
+
+BEVFormer 的另一个关键设计是\textbf{时间自注意力}（Temporal Self-Attention）：它通过循环融合历史 BEV 信息来提取时间特征，使模型能够估计移动物体的速度、检测被严重遮挡的物体，而计算开销很小。这一设计使 BEVFormer 不仅是一个空间投影器，还是一个轻量的时序世界模型。
+
+两种范式的根本区别可以概括为：\textbf{LSS 走“自下而上”的路线，先估计深度再投影；BEVFormer 走“自上而下”的路线，先定义 BEV 查询再让网络学习如何采样}。LSS 的优点是几何可解释性强、多传感器融合自然；缺点是深度估计的误差会直接传播到 BEV 表征。BEVFormer 的优点是避免了显式深度的脆弱性、时间融合自然；缺点是查询与图像区域的对应关系是隐式的，难以诊断几何错误。这一区别与第 11.5 节 WorldLens 的“几何正确性 vs 行为保真度”分轴诊断直接相关：显式深度路线在几何轴上更可诊断，而查询路线在行为轴上可能更灵活。
+
+\subsubsection{占据栅格：从二维到三维的几何升级}
+
+BEV 把三维世界压扁到二维平面，丢失了高度信息和遮挡关系。对于需要精确三维几何的任务，例如狭窄空间泊车、近距离避障和立体物体交互，BEV 是不够的。占据栅格（Occupancy Grid）通过将三维空间离散化为体素，为每个体素预测占用状态和语义标签，弥补了这一缺口。每个体素被标记为占用或空闲，并附上语义类别。
+
+从 BEV 到占据栅格的升级不是免费的。存储成本随体素分辨率呈三次方增长，标注成本也远高于二维 BEV 标注。因此，占据栅格世界模型的核心设计问题不是“要不要三维”，而是\textbf{如何在保持三维几何精度的同时控制计算和标注成本}。
+
+2026 年的 OccTENS 把占据生成拆成空间逐尺度生成和时间逐场景预测，具体机制见第 11.2.3 节\cite{jin2026occtens}。
+
+\subsubsection{表征选择的基本权衡}
+
+\begin{table}[htbp]
+  \caption{BEV 与占据栅格表征对比}
+  \label{tab:bev-vs-occupancy}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.34\textwidth}p{0.34\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{BEV 表征} & \textbf{占据栅格表征} \\
+  \midrule
+  空间维度 & 2D 平面（鸟瞰图） & 3D 体素 \\
+  几何信息 & 丢失高度信息与遮挡关系 & 保留完整三维几何 \\
+  计算复杂度 & 低 & 中至高（随体素分辨率三次方增长） \\
+  标注成本 & 中 & 高 \\
+  典型方法 & LSS, BEVFormer & Drive-OccWorld, OccTENS \\
+  适用场景 & 道路拓扑、车辆检测 & 精确几何推理、狭窄空间泊车 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\subsection{未来状态预测与行为推理}
+
+\subsubsection{为什么驾驶场景的预测比通用世界模型更难}
+
+世界模型在自动驾驶中的第二个核心作用是预测未来状态并支持行为推理。这一作用与第4章中 RSSM 和 Dreamer 的“在想象中规划”思想一脉相承，多智能体共同决定未来，是第12章讨论的一般困难。驾驶场景把这一困难推进到安全关键、交通参与者高度密集的设定：\textbf{未来不是由单一智能体的动作决定的，而是由多个智能体的策略共同决定的}。
+
+在 Dreamer 控制的游戏或机器人任务中，环境动态主要由智能体自己的动作驱动，其他因素要么是静态的，要么是随机噪声。但在驾驶场景中，自车的未来不仅取决于自车动作，还取决于周围车辆、行人、骑行者的行为；而这些行为又反过来取决于它们对自车动作的预期。这意味着驾驶世界模型必须建模\textbf{策略性的多智能体交互}，而不仅仅是“给定动作预测下一状态”的条件概率。这一区别如图~\ref{fig:multi-agent-interaction} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    agent/.style={circle, draw=structurecolor, thick, fill=structurecolor!20,
+                  minimum size=0.65cm, inner sep=0, font=\scriptsize},
+    other/.style={circle, draw=second!80!black, thick, fill=second!15,
+                  minimum size=0.55cm, inner sep=0, font=\scriptsize},
+    env/.style={rectangle, rounded corners, draw=gray!60, thick, fill=gray!10,
+                minimum width=2.6cm, minimum height=0.85cm, align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    biarr/.style={<->, thick, red!70, dashed},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \begin{scope}[shift={(-4.2,0)}]
+    \node[font=\small\bfseries, text=structurecolor] at (0, 3.2) {(a) 单智能体闭环（Dreamer）};
+    \node[agent] (ego1) at (0, 1.6) {自车};
+    \node[env] (env1) at (0, 0.1) {环境动态\\$p(s' \mid s, a)$};
+    \draw[arr] (ego1) -- node[right, lbl] {动作 $a_t$} (env1);
+    \draw[arr] (env1.east) -- ++(1.1,0) |- node[right, lbl, pos=0.25] {观测 $o_{t+1}$} (ego1.east);
+    \node[lbl, text=structurecolor] at (0, -0.9) {动态由自车动作主导};
+  \end{scope}
+  \begin{scope}[shift={(2.6,0)}]
+    \node[font=\small\bfseries, text=second!80!black] at (1.2, 3.2) {(b) 策略性多智能体交互（驾驶）};
+    \node[agent] (ego2) at (1.2, 1.6) {自车};
+    \node[other] (v1) at (-0.1, 1.6) {他车};
+    \node[other] (v2) at (2.5, 1.9) {行人};
+    \node[other] (v3) at (2.1, 0.9) {骑行者};
+    \draw[biarr] (ego2) -- (v1);
+    \draw[biarr] (ego2) -- (v2);
+    \draw[biarr] (ego2) -- (v3);
+    \draw[biarr] (v1) -- (v3);
+    \draw[biarr] (v2) -- (v3);
+    \node[lbl, text=red!70] at (1.2, -0.3) {行为相互取决于\\对彼此动作的预期};
+  \end{scope}
+  \end{tikzpicture}}
+  \caption{单智能体闭环与策略性多智能体交互的对比。(a) 单智能体闭环中，环境动态主要由智能体自己的动作驱动；(b) 驾驶场景中，自车与他车、行人、骑行者的行为相互取决于对彼此动作的预期，世界模型必须建模这种策略性交互。}
+  \label{fig:multi-agent-interaction}
+\end{figure}
+
+这正是第 10章 WAM 的“联合预测未来状态和动作”思想在自动驾驶中的特殊形式：自动驾驶需要同时预测自车动作和其他车辆的反应，但比通用 WAM 更强调安全约束和法规遵从。
+
+\subsubsection{WM-MoE：面向 corner case 的混合专家世界模型}
+
+WM-MoE 是针对这一困难的一个代表性设计\cite{liao2026wmmoe}。它的出发点是一个被以往工作低估的事实：现有运动预测模型在高风险 corner case 上表现不佳，不是因为模型容量不够，而是因为训练数据中常见场景占比过高、模型泛化能力有限。Corner case 的本质是\textbf{罕见但安全关键的交互模式}，它们不能被简单地用“更多数据”解决，因为它们在自然分布中本身就是稀疏的。
+
+WM-MoE 的解决方案由三个相互配合的组件构成。第一，它构建了一个\textbf{紧凑的场景表征}，能够同时解释当前观测、预测未来动态并评估潜在动作的后果。这是世界模型的基本功能，但 WM-MoE 强调这一表征必须服务于“评估动作后果”而不只是“预测下一帧”。第二，它引入了\textbf{大语言模型和轻量级时间 Token 化器}，将智能体轨迹和上下文线索映射到 LLM 的特征空间中，从而在不额外训练 LLM 的情况下注入常识先验和长时程推理能力。第三，它采用\textbf{混合专家架构}，将复杂的 corner case 分解为子问题，通过路由器将场景分配给专门的专家，由专家推断智能体意图并执行动作条件滚动。
+
+这三层设计对应三个不同的失败模式：紧凑场景表征解决“表征是否足以支持后果评估”的问题；LLM 先验解决“模型是否具备长时程常识”的问题；MoE 路由解决“单一模型是否能在异质场景上都表现良好”的问题。WM-MoE 还发布了 nuScenes-corner 基准，包含四类真实世界 corner case，并在 nuScenes、NGSIM、HighD 和 MoCAD 上验证了其在 corner case 和数据缺失条件下的鲁棒性\cite{liao2026wmmoe}。
+
+WM-MoE 的设计揭示了一个更一般的判断：\textbf{驾驶世界模型的行为推理能力，不能只靠“更大的预测网络”获得，而需要在表征、先验和容量分配三个层面上分别设计}。这与第 7章 SSM 的“状态容量与长程检索的权衡”在问题结构上是相通的，但驾驶场景的特殊性在于：容量分配的对象不是时间尺度，而是场景类型的异质性。
+
+\subsubsection{动作条件滚动：行为推理的核心操作}
+
+行为推理的核心操作是\textbf{动作条件滚动}。它的定义看似简单，但需要精确展开：给定当前场景状态 $s_t$ 和候选动作序列 $a_{t:t+H-1}$，世界模型模拟执行该动作序列后的未来场景演化：
+\begin{equation}
+   \label{eq:counterfactual}
+   \hat{s}_{t+1:t+H} = \mathcal{W}(s_t, a_{t:t+H-1}),
+\end{equation}
+其中 $\hat{s}_{t+1:t+H}$ 为预测的未来状态序列。动作条件滚动预测的是：如果执行这个动作，未来会怎样。第 2章把这一步放在干预层。反事实还要固定同一组外生噪声，再比较如果当时改做另一个动作，结果会怎样。这一过程如图~\ref{fig:counterfactual-rollout} 所示：从同一个当前状态出发，不同候选动作被世界模型展开为不同的未来轨迹，再由评估器比较并选择最优动作。这一区分使智能体能够在执行动作之前比较不同候选动作的后果，从而避免危险决策。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    state/.style={circle, draw=structurecolor, thick, fill=structurecolor!15,
+                  minimum size=0.75cm, inner sep=0, font=\scriptsize},
+    action/.style={rectangle, rounded corners, draw=second!80!black, thick,
+                   fill=second!12, minimum width=1.0cm, minimum height=0.5cm,
+                   align=center, font=\scriptsize},
+    fut/.style={circle, draw=black!40, thick, fill=white,
+                minimum size=0.55cm, inner sep=0, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    evalar/.style={->, thick, green!50!black, dashed},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+    \node[state] (s0) at (0, 0) {$s_t$};
+    \node[action] (a1) at (2.3, 1.9) {$a^{(1)}$};
+    \node[action] (a2) at (2.3, 0) {$a^{(2)}$};
+    \node[action] (a3) at (2.3, -1.9) {$a^{(3)}$};
+    \draw[arr] (s0) -- (a1);
+    \draw[arr] (s0) -- (a2);
+    \draw[arr] (s0) -- (a3);
+
+    \node[fut] (f11) at (4.7, 2.4) {$\hat{s}_{t+1}$};
+    \node[fut] (f12) at (5.9, 2.0) {$\hat{s}_{t+2}$};
+    \node[fut] (f13) at (7.0, 1.6) {$\cdots$};
+    \node[fut] (f21) at (4.7, 0.4) {$\hat{s}_{t+1}$};
+    \node[fut] (f22) at (5.9, 0) {$\hat{s}_{t+2}$};
+    \node[fut] (f23) at (7.0, -0.4) {$\cdots$};
+    \node[fut] (f31) at (4.7, -1.4) {$\hat{s}_{t+1}$};
+    \node[fut] (f32) at (5.9, -1.8) {$\hat{s}_{t+2}$};
+    \node[fut] (f33) at (7.0, -2.2) {$\cdots$};
+
+    \draw[arr] (a1) -- (f11); \draw[arr] (f11) -- (f12); \draw[arr] (f12) -- (f13);
+    \draw[arr] (a2) -- (f21); \draw[arr] (f21) -- (f22); \draw[arr] (f22) -- (f23);
+    \draw[arr] (a3) -- (f31); \draw[arr] (f31) -- (f32); \draw[arr] (f32) -- (f33);
+
+    \node[rectangle, rounded corners, draw=green!50!black, thick, fill=green!10,
+          minimum width=1.8cm, minimum height=1.0cm, align=center, font=\scriptsize]
+         (eval) at (9.0, 0) {评估器\\选最优};
+    \draw[evalar] (f13) -- (eval);
+    \draw[evalar] (f23) -- (eval);
+    \draw[evalar] (f33) -- (eval);
+
+    \node[lbl, left=0.15cm of s0] {当前状态};
+    \node[lbl, above=0.1cm of a1] {候选动作};
+    \node[lbl, right=0.15cm of eval] {选后果\\最优者};
+  \end{tikzpicture}}
+  \caption{动作条件滚动的结构。从同一个当前状态 $s_t$ 出发，不同候选动作被世界模型展开为不同的未来轨迹，再由评估器比较并选择后果最优的动作。这一滚动的有效性取决于世界模型是否对动作做出因果上正确的响应。}
+  \label{fig:counterfactual-rollout}
+\end{figure}
+
+动作条件滚动的有效性依赖于一个前提：世界模型必须对动作做出\textbf{因果上正确}的响应。如果模型只是学到了“场景通常会怎样演化”，而忽略了动作的干预效应，那么不同候选动作会产生几乎相同的预测，这一滚动就不再提供有效的动作比较。第 11.6 节将说明，这正是第一代端到端世界模型（World4Drive、LAW）与第二代决策对齐模型（PlanWAM、ForeDrive、DA-WAM）的分水岭：前者把预测当作辅助信号，后者要求预测被规划目标塑造、并且对动作敏感。第 11.7 节的世界-动作交互模型（WAIM）则进一步把“动作假设改变预测、预测反过来约束动作”的递归交互作为架构的核心。
+
+\begin{note}
+驾驶世界模型的行为推理能力与第6章 JEPA 的“在表征空间中预测”有相似之处，但驾驶场景更强调多智能体交互和交通规则约束。与 JEPA 关注单智能体预测不同，驾驶世界模型需要同时建模自车和周围车辆、行人、骑行者等多个智能体的行为及其交互。这种多智能体建模是驾驶世界模型区别于通用世界模型的核心特征之一。
+\end{note}
+
+
+\subsection{安全验证与闭环测试}
+
+\subsubsection{为什么安全验证需要世界模型}
+
+世界模型在自动驾驶中的第三个核心作用是安全验证与闭环测试。自动驾驶系统的安全性验证需要覆盖大量长尾场景，而真实道路测试无法穷举这些场景，不仅因为长尾场景在自然驾驶中极其罕见，更因为\textbf{许多危险场景不能为了测试而被主动制造}。不能为了验证避撞能力，就在真实道路上制造突然切入。世界模型作为环境代理，提供了一条在虚拟环境中生成、复现和放大这些场景的路径\cite{elluswamy2025tesla}。
+
+这一作用与第10章中世界模型作为“环境代理”的角色直接对应。在自动驾驶中，世界模型被用于生成对抗性场景，以测试自动驾驶系统在极端情况下的表现：突然切入的车辆、突然横穿马路的行人、恶劣天气下的传感器退化等。这些场景在真实道路测试中难以安全地复现，但在世界模型中可以被系统性地生成和重复\cite{elluswamy2025tesla}。
+
+
+
+\subsubsection{对抗场景生成：从“制造碰撞”到“因果推理”}
+
+早期的对抗场景生成方法存在一个根本性的方法论缺陷：它们往往通过启发式规则选择对抗智能体，或对选定智能体施加非结构化扰动，把行为推向碰撞。但这样生成的场景可能\textbf{在物理上真实、在因果上不真实}：碰撞发生了，但导致碰撞的交互链并不符合真实交通的因果结构。这产生了一个“真实性—对抗性”的权衡：越激进的扰动越容易制造碰撞，但也越容易生成不合理的场景。两种范式的对比见图~\ref{fig:adversarial-paradigms}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    blk/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, minimum width=2.2cm, minimum height=0.75cm,
+                align=center, font=\scriptsize},
+    op/.style={rectangle, rounded corners, draw=second!80!black, thick,
+               fill=second!12, minimum width=2.2cm, minimum height=0.75cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \begin{scope}[shift={(-4.4,0)}]
+    \node[font=\small\bfseries, text=structurecolor] at (0, 3.4) {(a) 扰动式：追求碰撞};
+    \node[blk] (s1a) at (0, 2.4) {场景};
+    \node[op] (s1b) at (0, 1.2) {启发式选择\\对抗智能体};
+    \node[op] (s1c) at (0, 0) {施加扰动\\推向碰撞};
+    \node[blk] (s1d) at (0, -1.2) {危险场景};
+    \draw[arr] (s1a) -- (s1b);
+    \draw[arr] (s1b) -- (s1c);
+    \draw[arr] (s1c) -- (s1d);
+    \node[lbl, text=structurecolor] at (0, -1.9) {物理上可能真实};
+    \node[lbl, text=structurecolor] at (0, -2.35) {因果结构不可解释};
+  \end{scope}
+  \draw[gray!40, thick, dashed] (0, 3.6) -- (0, -2.6);
+  \begin{scope}[shift={(2.4,0)}]
+    \node[font=\small\bfseries, text=second!80!black] at (0, 3.4) {(b) 因果干预：追求风险涌现};
+    \node[blk] (s2a) at (0, 2.4) {场景};
+    \node[op] (s2b) at (0, 1.2) {因果识别\\关键智能体};
+    \node[op] (s2c) at (0, 0) {移除安全裕度\\允许风险自然传播};
+    \node[blk] (s2d) at (0, -1.2) {危险场景};
+    \draw[arr] (s2a) -- (s2b);
+    \draw[arr] (s2b) -- (s2c);
+    \draw[arr] (s2c) -- (s2d);
+    \node[lbl, text=second!80!black] at (0, -1.9) {风险因果可归因};
+    \node[lbl, text=second!80!black] at (0, -2.35) {轨迹真实性更高};
+  \end{scope}
+  \end{tikzpicture}}
+  \caption{对抗场景生成的两种范式。(a) 扰动式方法通过启发式选择和强扰动制造碰撞，物理上可能真实但因果结构不可解释；(b) 因果干预方法先识别因果关键智能体，再移除其安全裕度，让风险通过自然交互传播，危险场景既物理合理又因果可归因。}
+  \label{fig:adversarial-paradigms}
+\end{figure}
+
+CounterScene 代表了这一方向上的方法论升级\cite{jing2026counterscene}。它的核心问题不是“如何让碰撞发生”，而是“\textbf{哪一个智能体在因果上是关键的，如果它的行为不同，风险会如何涌现}”。CounterScene 的做法分为三步：首先，通过因果对抗智能体识别，找出对场景安全性最关键的智能体并分类冲突类型；然后，构建一个冲突感知的交互世界模型，用因果交互图显式建模智能体之间的动态依赖关系；最后，执行阶段自适应的反事实引导，对识别出的关键智能体施加\textbf{最小干预}，即移除其空间和时间安全裕度，但允许风险通过自然交互传播，而不是直接强制碰撞。在 nuScenes 上，CounterScene 将长时碰撞率从 12.3\% 提升到 22.7\%，同时保持了更好的轨迹真实性（ADE 1.88 vs. 2.09）\cite{jing2026counterscene}。
+
+这一方法的意义在于：它把对抗场景生成从“扰动优化”转变为\textbf{因果干预}。生成的危险场景不仅在物理上合理，而且在因果上可解释，因为可以指出是哪个智能体的哪一步行为导致了风险，以及如果它不这样做，风险是否会消失。这与第 2章因果推理中“干预分布 $P(y\mid do(x))$ 不同于观测分布 $P(y\mid x)$”的区分直接相关：安全验证需要的不是“观察到的危险”，而是“在因果上被正确归因的危险”。
+
+\subsubsection{闭环评测的必要性}
+
+闭环评测的核心价值在于：它不仅评估自动驾驶系统在标准场景下的表现，还评估其在对抗性场景下的鲁棒性。这与开环评测（仅比较预测轨迹与真实轨迹的误差）形成鲜明对比。研究表明，许多在开环评测中表现优秀的模型，在闭环评测中表现大幅下降\cite{jia2024bench2drive}。原因在于开环评测不测试“预测误差如何影响后续决策”，也不测试“对抗场景下误差是否会被放大”。第 11.5 节将详细讨论闭环评估的方法论，第 13章第 13.3.3 节将进一步介绍闭环评测的统计显著性分析。
+
+\subsubsection{一个必要的警示：感知-功能差距}
+
+安全验证的有效性依赖于一个隐含假设：世界模型的预测越准确，基于它的安全评估就越可靠。但 2026 年的 WorldLens 评估给出了一个尖锐的反例：\textbf{纹理较强的模型往往违反物理规律，几何稳定的模型缺乏行为保真度}，即使最强模型在人类真实感评分上也只达到 10 分中的 2---3 分，没有任何单一模型在所有轴上占优\cite{liang2026worldlens}。这意味着，一个在视觉上令人信服的对抗场景生成器，可能在几何上是不一致的；而一个几何精确的模型，可能在行为响应上不可靠。安全验证不能只看“生成的场景像不像”，而必须同时检查它在几何、动作跟随和下游任务上的表现。这一判断将在第 11.5 节展开为“多轴评估”的方法论。
+
+
+\subsection{三个设计轴：本章的取舍框架}
+
+在进入具体方法之前，需要先给读者一个可操作的取舍框架。2026 年发表的两篇综述从不同角度提供了这个框架，但它们的分类轴并不相同，需要先厘清各自的适用范围。
+
+IEEE 的《Latent World Models for Autonomous Driving: A Taxonomy and Survey》按\textbf{对齐目标}把潜在世界模型分为三类：\textbf{特征对齐}，即预测视觉或几何特征；\textbf{价值对齐}，即预测回报或安全信号；\textbf{行为对齐}，即预测直接服务于轨迹选择\cite{liu2026lwmsurvey}。这一分类的优点是清晰：它直接回答“世界模型的预测到底被对齐到了什么目标上”。但它主要适用于潜在世界模型，对生成式世界模型和几何世界模型的覆盖有限。
+
+CVPR 2026 Workshop 的《A Latent-Centric Perspective on World Models for Autonomous Driving》走的是另一条路：它按\textbf{建模范式}把近期工作组织为时空神经模拟、生成数据合成与增强、潜在决策与认知推理三类，并引入两个诊断指标，即\textbf{闭环安全差距}（Closed-loop Safety Gap, CSG）和\textbf{决策成本}（Deliberation Cost, DC），来量化开环预测精度与闭环安全之间的错配\cite{zeng2026latentcentric}。这一分类的优点是覆盖面广，且明确把“开环精度不等于闭环安全”作为核心问题；但它的三个范式之间不是互斥的，同一个模型可能同时属于多个范式。
+
+综合这两条线索，本章使用\textbf{三个设计轴}来组织后续内容。这三个轴不是对上述分类的替代，而是对它们的操作化：把“分类”转化为“读者可以在阅读每一项工作时反复使用的判断维度”。图~\ref{fig:three-axes} 把本章后续将讨论的代表性工作放在这三个轴上，作为阅读时的定位地图。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    band/.style={rectangle, rounded corners=3pt, draw=black!18, fill=black!2,
+                 minimum width=12.6cm, minimum height=2.55cm, anchor=north west},
+    ask/.style={font=\scriptsize, align=left, text=black!75, anchor=west},
+    st/.style={rectangle, rounded corners, thick, align=center, font=\scriptsize,
+               minimum width=3.7cm, minimum height=1.55cm, inner sep=3pt},
+    stA/.style={st, draw=structurecolor, fill=structurecolor!10},
+    stB/.style={st, draw=second!80!black, fill=second!10},
+    stC/.style={st, draw=third!80!black, fill=third!10},
+    title/.style={font=\small\bfseries, anchor=west}
+  ]
+    \node[band] at (0,0) {};
+    \node[title, text=structurecolor] at (0.18,-0.28) {对齐轴};
+    \node[ask] at (1.55,-0.28) {预测被对齐到什么？越靠右，预测越直接服务于选哪条轨迹。};
+    \node[stA] at (2.15,-1.45) {\textbf{特征对齐}\\预测未来的视觉或几何特征\\World4Drive / LAW\\把预测特征交给规划器};
+    \node[stA] at (6.30,-1.45) {\textbf{价值对齐}\\预测回报或安全信号\\用来判断这个未来好不好};
+    \node[stA] at (10.45,-1.45) {\textbf{行为对齐}\\预测直接服务于轨迹选择\\PlanWAM / DA-WAM\\预测被规划目标塑造};
+
+    \node[band] at (0,-2.75) {};
+    \node[title, text=second!80!black] at (0.18,-3.03) {生成—决策耦合轴};
+    \node[ask] at (3.15,-3.03) {世界模型离动作有多近？越靠右，预测越直接改写动作。};
+    \node[stB] at (2.15,-4.20) {\textbf{离线生成}\\先生成场景，再拿去训练或测试\\GAIA-2\\可控多视角驾驶视频};
+    \node[stB] at (6.30,-4.20) {\textbf{环境代理}\\闭环里由世界模型充当环境\\HUGSIM\\车辆在仿真中继续开下去};
+    \node[stB] at (10.45,-4.20) {\textbf{嵌入决策回路}\\预测和动作互相约束\\DAWN / SimVTA\\动作假设改变下一轮预测};
+
+    \node[band] at (0,-5.50) {};
+    \node[title, text=third!80!black] at (0.18,-5.78) {评估轴};
+    \node[ask] at (1.55,-5.78) {这个分数在检查什么？开环高分说明不了闭环是否安全。};
+    \node[stC] at (2.15,-6.95) {\textbf{开环保真}\\生成结果和记录像不像\\FVD / PSNR\\不让车辆真正开起来};
+    \node[stC] at (6.30,-6.95) {\textbf{闭环安全}\\车辆开起来后是否安全\\Bench2Drive\\看碰撞和路线能否完成};
+    \node[stC] at (10.45,-6.95) {\textbf{分轴诊断}\\把失败原因拆开检查\\WorldLens / NAVSIM v2\\几何、动作和任务分开看};
+
+    \node[ask, anchor=west] at (0.1,-8.35) {读一项工作时分别问三句：预测对齐到什么？世界模型有没有进入决策回路？分数是开环、闭环，还是分轴诊断？};
+  \end{tikzpicture}}
+  \caption{三个设计轴各自回答一个具体问题。对齐轴问预测被对齐到特征、回报还是轨迹选择；生成—决策耦合轴问世界模型是在离线生成、闭环里当环境，还是直接进入决策回路；评估轴问分数检查的是开环保真、闭环安全，还是分轴诊断。同一项工作可以在三个轴上同时定位。}
+  \label{fig:three-axes}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{对齐轴}：世界模型预测的未来表征与什么目标对齐？是\textbf{特征对齐}、\textbf{价值对齐}，还是\textbf{行为对齐}？这一轴的核心判断是：\textbf{对齐目标越靠近行为，世界模型越“可决策”，但也越容易牺牲通用性}。第 11.6 节从 World4Drive/LAW 到 DriveFuture/PlanWAM/DA-WAM 的演进，正是沿这一轴从左向右移动。
+  \item \textbf{生成—决策耦合轴}：世界模型是在\textbf{离线生成数据}、在\textbf{闭环中作为环境代理}，还是\textbf{直接嵌入决策回路生成动作}？这一轴对应第 11.2 节的生成方法与第 11.7 节的世界-动作交互模型（WAIM）之间的谱系关系。耦合越紧，世界模型的预测越直接地影响动作，但可审计性越低；这与第 10章“模块化—顺序—统一”三级谱系的权衡结构一致。
+  \item \textbf{评估轴}：我们是在评估\textbf{开环保真}、\textbf{闭环安全}，还是\textbf{分轴诊断}？这一轴对应第 11.5 节从 Bench2Drive/HUGSIM 到 WorldLens/NAVSIM v2 的评估升级线。评估轴的核心判断是：\textbf{一个指标测不到的东西，不会被模型优化}。
+\end{itemize}
+
+读者在阅读后续各节时，可以持续用这三个轴定位每一项工作：它在对齐轴上处于什么位置、在生成—决策耦合轴上有多紧、在评估轴上被用什么标准衡量。第 11.8 节将回到这三个轴做收束。
+
+
+\section{驾驶场景生成：模态分类与生成机制趋同}
+
+驾驶场景生成是自动驾驶世界模型的核心技术，其目标是从当前观测和控制条件出发，合成未来的物理世界状态。在展开具体方法之前，需要先厘清本节的两个组织维度，因为 2026 年生成侧的进展已经使单一的“模态分类”不足以刻画技术选择：
+
+\begin{itemize}
+  \item \textbf{生成什么}：输出是 RGB 图像、BEV 语义图、三维占据栅格，还是以占据为枢纽的多模态结果。这一维度决定了几何保真度、下游接口和标注成本，对应第 11.2.1 至 11.2.4 节。
+  \item \textbf{如何生成}：在时间维度上是否维持因果结构、单步生成是否依赖扩散去噪、二者按时间块（chunk）如何配比。这一维度决定了长程一致性和动作响应性，对应第 11.2.5 节。
+\end{itemize}
+
+两个维度的关系不是并列的。模态选择回答“表征空间的几何粒度”，机制选择回答“时间轴上的生成结构”；同一个模态可以用不同的机制生成，同一个机制也可以服务于不同模态。因此，本节先按模态逐一展开，最后在 11.2.5 节说明生成机制上正在发生的趋同。
+
+\begin{table}[htbp]
+  \caption{四类驾驶场景生成方法对比}
+  \label{tab:scene-generation-methods}
+  \centering
+  \small
+  \begin{tabular}{p{0.12\textwidth}p{0.16\textwidth}p{0.20\textwidth}p{0.18\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{方法类别} & \textbf{输出模态} & \textbf{代表工作} & \textbf{主要优势} & \textbf{主要局限} \\
+  \midrule
+  视频生成 & 2D RGB 视频 / 多相机视频 & DriveDreamer, Drive-WM & 视觉保真度高 & 缺乏显式 3D 一致性 \\
+  BEV 生成 & BEV 语义图/实例图 & FIERY 一类 & 计算效率高、接口自然 & 高度信息与遮挡损失 \\
+  占据栅格生成 & 4D 占据栅格 & Drive-OccWorld, OccTENS & 完整三维几何 & 标注与计算成本高 \\
+  占据为枢纽的多模态生成 & 占据、视频与 LiDAR & UniScene & 以占据连接几何与多模态 & 标注与中间表征成本高 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, text width=2.6cm, minimum height=1.2cm,
+                align=center, font=\footnotesize},
+    outbox/.style={rectangle, rounded corners, draw=second!80!black, thick,
+                   fill=second!15, text width=2.6cm, minimum height=1.2cm,
+                   align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[box, text width=2.2cm] (input) at (0, 0) {当前观测\\+ 动作};
+    \node[box] (img) at (4.5, 2.4) {图像生成\\2D RGB};
+    \node[box] (bev) at (4.5, 0.8) {BEV 生成\\鸟瞰图表征};
+    \node[box] (occ) at (4.5, -0.8) {占据栅格生成\\3D 体素};
+    \node[box] (pc)  at (4.5, -2.4) {占据枢纽\\多模态生成};
+    \node[outbox] (out1) at (9.5, 2.4) {视觉保真\\数据增强};
+    \node[outbox] (out2) at (9.5, 0.8) {规划接口\\场景 token};
+    \node[outbox] (out3) at (9.5, -0.8) {精确几何推理};
+    \node[outbox] (out4) at (9.5, -2.4) {感知系统对齐};
+
+    \draw[arrow] (input.east) -- (img.west);
+    \draw[arrow] (input.east) -- (bev.west);
+    \draw[arrow] (input.east) -- (occ.west);
+    \draw[arrow] (input.east) -- (pc.west);
+
+    \draw[arrow] (img.east) -- (out1.west);
+    \draw[arrow] (bev.east) -- (out2.west);
+    \draw[arrow] (occ.east) -- (out3.west);
+    \draw[arrow] (pc.east) -- (out4.west);
+  \end{tikzpicture}}
+  \caption{四类驾驶场景生成方法及其下游用途。路线选择本质上是在几何保真度、计算成本与下游接口之间做权衡。}
+  \label{fig:scene-generation}
+\end{figure}
+
+
+\subsection{基于图像的生成}
+
+\subsubsection{要解决什么问题：为什么先做 RGB 图像}
+
+基于图像的生成直接合成高保真的二维驾驶场景图像或视频，是四类生成路线中最早成熟的一类。它的合理性在于：RGB 图像与相机传感器的原始输出同构，生成结果既可以用于人眼观察与场景验证，也可以直接注入视觉模型的训练集。在自动驾驶数据闭环中，长尾场景的视觉外观，包括罕见车辆类型、极端天气和特殊道路标线，正是感知模型最容易失效的地方，而图像生成是补足这些外观分布最直接的途径。
+
+但图像生成面临一个结构性困难：二维像素空间不显式编码三维几何。当相机视角变化、物体被遮挡后重新出现，或需要精确的空间关系时，像素级的统计模式无法提供度量尺度上的约束。这一困难决定了图像生成方法的设计重心不在“几何正确”，而在\textbf{可控性}与\textbf{时序一致性}。两种典型设计如图~\ref{fig:image-generation-patterns} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, minimum width=2.0cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    cond/.style={rectangle, rounded corners, draw=second!80!black, thick,
+                 fill=second!12, minimum width=2.0cm, minimum height=0.8cm,
+                 align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \node[font=\small\bfseries, text=structurecolor] at (0, 4.2) {(a) DriveDreamer：结构化条件约束};
+  \node[cond] (hd) at (-2.6, 3.0) {HDMap};
+  \node[cond] (box3d) at (0, 3.0) {3D 边界框};
+  \node[cond] (ref) at (2.6, 3.0) {参考图像};
+  \node[box] (enc) at (0, 1.8) {独立条件编码器};
+  \node[box, fill=second!18] (diff) at (0, 0.6) {扩散生成};
+  \node[box] (video) at (0, -0.6) {驾驶视频};
+  \draw[arr] (hd) -- (enc);
+  \draw[arr] (box3d) -- (enc);
+  \draw[arr] (ref) -- (enc);
+  \draw[arr] (enc) -- (diff);
+  \draw[arr] (diff) -- (video);
+  \node[lbl, text=second!80!black] at (0, -1.5) {推理时条件需预先给定};
+
+  \draw[gray!40, thick, dashed] (4.6, 4.4) -- (4.6, -1.8);
+
+  \node[font=\small\bfseries, text=second!80!black] at (9.2, 4.2) {(b) Drive-WM：多视角一致性};
+  \node[box] (cams) at (9.2, 3.0) {环视多相机};
+  \node[cond] (intra) at (7.0, 1.8) {视角内\\时间建模};
+  \node[cond] (inter) at (11.4, 1.8) {跨视角\\空间对齐};
+  \node[box, fill=second!18] (mv) at (9.2, 0.6) {多视角一致视频};
+  \node[box] (plan) at (9.2, -0.6) {规划模型评估/增强};
+  \draw[arr] (cams) -- (intra);
+  \draw[arr] (cams) -- (inter);
+  \draw[arr] (intra) -- (mv);
+  \draw[arr] (inter) -- (mv);
+  \draw[arr] (mv) -- (plan);
+  \node[lbl, text=second!80!black] at (9.2, -1.5) {评价标准是规划兼容性};
+  \end{tikzpicture}}
+  \caption{图像生成的两种典型设计。(a) DriveDreamer 用 HDMap、3D 框与参考图像作为结构化条件，通过独立编码器注入扩散生成，把“约束理解”与“未来预测”分为两阶段；(b) Drive-WM 将多相机视频生成分解为视角内时间建模与跨视角空间对齐，输出用于评估和增强规划模型。}
+  \label{fig:image-generation-patterns}
+\end{figure}
+
+\subsubsection{DriveDreamer：用结构化条件约束生成空间}
+
+DriveDreamer 的核心判断是：如果只把语言提示或参考图像作为条件，扩散模型生成的驾驶场景虽然视觉逼真，但道路布局和物体位置可能完全不符合交通约束。它的解法是引入多种\textbf{结构化条件}：HDMap 提供道路拓扑与车道边界，3D 边界框提供交通参与者的精确位置与尺寸，参考图像提供初始外观锚点；再通过独立的条件编码器将这些异质输入嵌入生成过程\cite{wang2024drivedreamer}。
+
+在训练流程上，DriveDreamer 采用两阶段策略：第一阶段让模型深入理解结构化交通约束，第二阶段在此基础上赋予模型预测未来状态的能力。这一设计的含义是：\textbf{约束理解与未来预测被有意分开}，而不是让一个端到端扩散模型同时学会“道路应该长什么样”和“接下来会发生什么”。实验表明，这一流程不仅提升了生成视频的交通合理性，生成的数据还能显著增强下游感知方法的训练效果\cite{wang2024drivedreamer}。
+
+DriveDreamer 的边界同样清晰：结构化条件（尤其是 HDMap 和 3D 框）在推理时需要预先给定，这意味着它更接近“条件渲染”而非“自主推演”；当模型被要求预测自车动作带来的反事实场景时，条件的准确性直接决定生成的可信度。
+
+\subsubsection{Drive-WM：多视角一致性与“兼容规划”的定位}
+
+Drive-WM 把图像生成的粒度从单目图像推进到\textbf{多视角视频}，其核心机制是\textbf{视角分解}（view factorization）：将多相机视频生成分解为视角内的时间建模与跨视角的空间对齐，使不同相机之间的画面在几何上保持一致\cite{wang2024drivewm}。这一设计的动机来自一个具体的工程事实：自动驾驶系统使用环视相机而非单目相机，如果世界模型只在单视角上生成，生成数据无法直接用于多相机感知系统。
+
+Drive-WM 更值得注意的定位是它\textbf{明确以“与现有端到端规划模型兼容”为目标}：生成的多视角视频被用于评估和增强规划模型，而不是作为一个独立的生成展示\cite{wang2024drivewm}。这一定位使它区别于纯视频生成路线：它的评价标准不是 FVD 或视觉偏好，而是生成场景能否支撑规划决策。
+
+图像生成路线的共同局限可以在此收束：无论条件多么结构化、多视角多么一致，输出仍然是二维像素的集合，不显式维护三维状态。这直接引出 BEV 与占据栅格两条路线。
+
+
+\subsection{基于 BEV 的生成}
+
+\subsubsection{BEV 作为生成空间的理由与代价}
+
+BEV 生成把预测空间从像素平面搬到鸟瞰图平面。这一迁移的收益是双向的：对上游，BEV 把多视角图像投影到一个统一的空间参考中，消除了视角冗余；对下游，BEV 表征的维度远低于原始图像，世界模型可以在紧凑得多的空间中预测，并且可以直接与规划模块的接口对接。代价是\textbf{高度信息与遮挡关系的丢失}：三维场景被压扁到二维平面后，立体物体的垂直结构和前后遮挡不再被显式表达。因此，BEV 生成的核心设计问题不是“如何生成更清晰的图”，而是\textbf{如何在二维平面上保留足够支撑规划的结构信息}。
+
+\subsubsection{FIERY：概率预测与多模态未来}
+
+FIERY 的出发点是未来本身的随机性：在同一个路口，自车可能直行、左转或右转，周围车辆也可能加速或让行。如果世界模型只输出一个确定性的 BEV 未来，它只能给出这些可能性的“均值”，而均值往往在物理上并不对应任何一个合理场景。FIERY 的做法是把未来 BEV 实例分割建模为\textbf{概率分布}，通过端到端学习从环视单目相机中捕捉未来的随机性，并输出可以转化为非参数化轨迹的多模态预测\cite{hu2021fiery}。
+
+FIERY 的方法论意义在于：它把“生成”重新理解为\textbf{分布采样}，而不是单点回归。这一理解后来被扩散模型和流匹配模型继承并放大：生成一个场景，本质上是从未来状态的条件分布中抽取一个样本，而不是逼近一个确定的下一帧。FIERY 的局限则来自 BEV 空间本身：概率分布定义在二维平面上，三维几何的一致性不在它的建模范围内。
+
+\subsubsection{GenAD：生成式端到端与场景 token 化}
+
+GenAD 把 BEV 生成进一步推向端到端规划。它的核心观察是：传统的“感知→预测→规划”串行流水线忽略了一个关键事实：\textbf{自车的规划动作会改变其他交通参与者的行为，而这些行为反过来又影响自车的规划}。例如，自车变道会影响后车的动作，后车的反应又会影响自车是否应该完成变道。这种高阶交互无法被“先预测、后规划”的两段式设计捕获。
+
+GenAD 的解法是把自动驾驶形式化为一个\textbf{生成建模问题}：先用实例中心的场景 token 化器把周围场景转化为携带地图信息的 token，再用变分自编码器在结构化潜在空间中学习未来轨迹的分布先验，最后用时间模型在潜在空间中同时完成运动预测和规划\cite{zheng2024genad}。这里的关键设计是\textbf{潜在空间中的轨迹分布}：生成不再发生在像素或 BEV 网格上，而是发生在一个被结构化先验约束的轨迹空间中。这使得 GenAD 在保持生成式框架的同时，输出的规划结果天然具有轨迹的连续性和合理性。
+
+FIERY 与 GenAD 的内部结构对比如图~\ref{fig:bev-generation-evolution} 所示。二者的对比揭示了 BEV 生成内部的一条演进线：从“在 BEV 平面上预测未来图像”走向“在 BEV 派生的结构化空间中生成未来轨迹”。后者的几何粒度更粗，但与决策的耦合更紧。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, minimum width=2.0cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    op/.style={rectangle, rounded corners, draw=second!80!black, thick,
+               fill=second!12, minimum width=2.0cm, minimum height=0.8cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \node[font=\small\bfseries, text=structurecolor] at (0, 3.8) {(a) FIERY：概率 BEV 预测};
+  \node[box] (cam) at (0, 2.8) {环视单目相机};
+  \node[op] (prob) at (0, 1.5) {概率 BEV\\实例预测};
+  \node[box] (future) at (0, 0.2) {多模态未来\\BEV 序列};
+  \node[box] (traj) at (0, -1.1) {非参数轨迹};
+  \draw[arr] (cam) -- (prob);
+  \draw[arr] (prob) -- (future);
+  \draw[arr] (future) -- (traj);
+  \node[lbl, text=structurecolor] at (0, -1.9) {生成 = 分布采样};
+
+  \draw[gray!40, thick, dashed] (3.6, 4.0) -- (3.6, -2.2);
+
+  \node[font=\small\bfseries, text=second!80!black] at (7.6, 3.8) {(b) GenAD：生成式端到端};
+  \node[box] (scene) at (7.6, 2.8) {实例中心场景\\token 化};
+  \node[op] (vae) at (7.6, 1.5) {VAE 潜在空间\\轨迹分布先验};
+  \node[box] (time) at (7.6, 0.2) {时间模型};
+  \node[box, fill=second!18] (joint) at (7.6, -1.1) {运动预测 + 规划};
+  \draw[arr] (scene) -- (vae);
+  \draw[arr] (vae) -- (time);
+  \draw[arr] (time) -- (joint);
+  \node[lbl, text=second!80!black] at (7.6, -1.9) {生成发生在轨迹空间};
+  \end{tikzpicture}}
+  \caption{BEV 生成内部的两条演进线。(a) FIERY 把未来 BEV 实例分割建模为概率分布，从分布中采样多模态未来，再转化为轨迹；(b) GenAD 把场景 token 化后，在 VAE 潜在空间中学习轨迹分布先验，用时间模型同时完成运动预测与规划。}
+  \label{fig:bev-generation-evolution}
+\end{figure}
+
+
+\subsection{基于占据栅格的生成}
+
+\subsubsection{为什么需要三维占据：BEV 压扁之后留下的缺口}
+
+BEV 生成在二维平面上运作，对于道路拓扑和车辆检测是够用的，但对于狭窄空间泊车、近距离避障、立体物体交互等需要精确三维几何的任务，高度信息和遮挡关系的缺失是致命的。占据栅格通过将三维空间离散化为体素、为每个体素预测占用状态和语义标签，弥补了这一缺口。它的核心优势在于：\textbf{几何完整}，即被遮挡的区域仍然被显式标记为占用或空闲；\textbf{规划友好}，即下游规划器可以直接在占用/空闲体素上做碰撞检测，而不需要从像素或 BEV 中反推几何。
+
+代价是存储与标注成本随体素分辨率呈三次方增长。因此，占据栅格世界模型的设计重心不在“要不要三维”，而在\textbf{如何组织三维生成过程}，使长时预测在计算上可行、在时序上不退化。两种代表性的组织方式如图~\ref{fig:occupancy-generation-patterns} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, minimum width=2.0cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    op/.style={rectangle, rounded corners, draw=second!80!black, thick,
+               fill=second!12, minimum width=2.0cm, minimum height=0.8cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \node[font=\small\bfseries, text=structurecolor] at (0, 4.0) {(a) Drive-OccWorld：规划耦合};
+  \node[box] (img) at (0, 3.0) {环视图像};
+  \node[box] (bev) at (0, 1.9) {BEV 特征};
+  \node[op] (dec) at (0, 0.8) {世界解码器};
+  \node[box] (occ) at (-1.4, -0.5) {未来占据};
+  \node[box] (flow) at (1.4, -0.5) {流场预测};
+  \node[box, fill=second!18] (plan) at (0, -1.8) {端到端规划};
+  \draw[arr] (img) -- (bev);
+  \draw[arr] (bev) -- (dec);
+  \draw[arr] (dec) -- (occ);
+  \draw[arr] (dec) -- (flow);
+  \draw[arr] (occ) -- (plan);
+  \draw[arr] (flow) -- (plan);
+  \node[lbl, text=structurecolor] at (0, -2.6) {占据进入规划回路才可衡量};
+
+  \draw[gray!40, thick, dashed] (3.8, 4.2) -- (3.8, -2.9);
+
+  \node[font=\small\bfseries, text=second!80!black] at (7.8, 4.0) {(b) OccTENS：时间下一尺度预测};
+  \node[box] (hist) at (7.8, 3.0) {历史占据序列};
+  \node[op] (spatial) at (5.8, 1.7) {空间逐尺度生成\\粗 → 细};
+  \node[op] (temporal) at (9.8, 1.7) {时间逐场景预测\\场景 → 场景};
+  \node[box] (future) at (7.8, 0.4) {未来占据};
+  \node[box, fill=second!18] (pose) at (7.8, -0.8) {整体位姿聚合};
+  \draw[arr] (hist) -- (spatial);
+  \draw[arr] (hist) -- (temporal);
+  \draw[arr] (spatial) -- (future);
+  \draw[arr] (temporal) -- (future);
+  \draw[arr] (future) -- (pose);
+  \node[lbl, text=second!80!black] at (7.8, -1.8) {空间与时间解耦};
+  \end{tikzpicture}}
+  \caption{4D 占据生成的两种组织方式。(a) Drive-OccWorld 从 BEV 特征出发，由世界解码器同时预测未来占据与流场，并直接接入端到端规划；(b) OccTENS 把生成过程分解为空间逐尺度生成与时间逐场景预测，再用整体位姿聚合增强可控性。}
+  \label{fig:occupancy-generation-patterns}
+\end{figure}
+
+\subsubsection{Drive-OccWorld：视觉中心的 4D 占据预测与规划耦合}
+
+Drive-OccWorld 的核心定位是\textbf{把 4D 占据预测直接适配到端到端规划}，而不是把占据预测当作一个独立的感知任务。它的技术路线以视觉为中心：从环视图像提取 BEV 特征，将特征传递给世界解码器，同时进行未来占据预测和流场预测，从而在统一的框架中考虑几何与时空建模。在记忆模块中，它引入语义与运动条件的归一化，使历史信息能够根据当前场景的语义和运动状态被选择性保留或更新\cite{yang2025driveoccworld}。
+
+Drive-OccWorld 的方法论贡献在于它明确了一个判断：\textbf{占据预测的价值只有在进入规划回路之后才能被完整衡量}。一个在占据 IoU 上得分很高的模型，如果其预测的几何不被规划器以正确的方式消费，它对安全性的贡献是有限的。这一判断与第 11.6 节“决策对齐的未来表征”在问题意识上一脉相承，只是 Drive-OccWorld 的对齐发生在几何层面。
+
+\subsubsection{OccTENS：时间下一尺度预测与长时可控生成}
+
+OccTENS 针对的是自回归占据世界模型的一个结构性缺陷。基于自回归的框架虽然能够从历史观测同时预测自车运动和未来占据，但存在三个问题：推理效率低、长时生成中时序退化、缺乏位姿可控性。OccTENS 的诊断是：这些问题的根源在于\textbf{把时间序列建模与空间生成纠缠在同一个自回归循环中}。
+
+它的解法是把任务重新表述为\textbf{时间下一尺度预测}（Temporal Next-Scale Prediction），将原本纠缠的建模分解为两个层次：\textbf{空间逐尺度生成}和\textbf{时间逐场景预测}。空间维度按从粗到细的尺度逐步生成体素，避免一次性生成高分辨率三维网格；时间维度以“场景”而非“帧”为单位推进，从而在长时生成中维持因果一致性和可控性。OccTENS 用 TensFormer 管理这两个维度的因果性与空间关系，并引入整体位姿聚合，将占据与自车运动统一到同一序列中，增强了位姿可控性\cite{jin2026occtens}。
+
+OccTENS 的启示超出占据栅格本身：\textbf{表征的几何保真度每提升一维，生成过程就必须在“如何分解”上做出更精细的设计}。二维 BEV 可以用一个编码器-解码器直接生成；三维体素则必须引入尺度分解或序列分解，否则长时一致性和计算成本都会失控。
+
+
+\subsection{以占据为枢纽的多模态生成}
+
+\subsubsection{点云生成的独特困难}
+
+LiDAR 点云提供与传感器对齐的精确三维几何，是自动驾驶感知系统的重要输入模态。但点云生成面临两个 RGB/体素生成不面对的特殊困难。第一，点云是\textbf{无序、稀疏}的集合，不落在规则网格上，因此不能直接套用为图像或体素设计的卷积/扩散架构；第二，点云生成需要与\textbf{传感器扫描模式}对齐：真实的 LiDAR 点密度随距离衰减、在物体边缘产生特定的采样模式，如果生成的点云不具备这些统计特性，下游感知模型从中受益有限。
+
+这两个困难决定了点云生成很少被当作一个孤立的模态任务，而是\textbf{依附于一个结构化的中间表征}。
+
+\subsubsection{UniScene：以占据为枢纽的多模态渐进生成}
+
+UniScene 是这一思路的代表性实现。它的核心判断是：直接从粗糙的场景布局生成视频或 LiDAR 是困难的，因为布局到数据的映射跨越了太大的语义鸿沟；更好的做法是先在一个\textbf{同时富含语义与几何信息的中间表征}上落脚，再从该表征出发分别生成各模态。
+
+具体而言，UniScene 采用渐进生成，整体流程如图~\ref{fig:uniscene-pipeline} 所示。第一阶段，占据扩散 Transformer 从 BEV 布局生成语义占据，作为“元场景表示”；第二阶段，以语义占据为条件，通过高斯泼溅渲染语义图与深度图，再分别驱动视频扩散和 LiDAR 稀疏建模生成 RGB 视频与点云\cite{li2025uniscene}。这里的核心机制是\textbf{占据作为枢纽}：语义占据既保留了三维几何，又携带了类别信息，因此可以同时为视觉生成提供空间约束、为点云生成提供深度先验。UniScene 的实验表明，这一以占据为中心的路线在占据、视频和 LiDAR 三个模态的生成上都优于此前的直接生成方法，并且生成的数据确实有利于下游驾驶任务\cite{li2025uniscene}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, minimum width=2.2cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    hub/.style={rectangle, rounded corners, draw=second!80!black, thick,
+                fill=second!22, minimum width=2.6cm, minimum height=1.0cm,
+                align=center, font=\scriptsize},
+    emit/.style={rectangle, rounded corners, draw=third!80!black, thick,
+                fill=third!12, text width=2.0cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \node[box] (layout) at (0, 0) {BEV 布局};
+  \node[hub] (occ) at (3.6, 0) {语义占据\\（占据扩散 Transformer）};
+  \node[box] (gs) at (7.4, 0) {高斯泼溅渲染};
+  \node[emit] (sem) at (7.4, 1.6) {语义图};
+  \node[emit] (depth) at (7.4, -1.6) {深度图};
+  \node[emit] (video) at (11.0, 1.6) {视频扩散\\→ RGB 视频};
+  \node[emit] (lidar) at (11.0, -1.6) {LiDAR 稀疏建模\\→ 点云};
+  \draw[arr] (layout) -- (occ);
+  \draw[arr] (occ) -- (gs);
+  \draw[arr] (gs) -- (sem);
+  \draw[arr] (gs) -- (depth);
+  \draw[arr] (sem) -- (video);
+  \draw[arr] (depth) -- (lidar);
+  \node[lbl, text=second!80!black] at (3.6, -1.5) {元场景表示};
+  \node[lbl, text=second!80!black] at (7.4, 2.4) {共享结构约束};
+  \end{tikzpicture}}
+  \caption{UniScene 以占据为枢纽的渐进生成流程。BEV 布局先由占据扩散 Transformer 生成语义占据，作为同时携带几何与语义的“元场景表示”；再通过高斯泼溅渲染语义图与深度图，分别驱动视频扩散和 LiDAR 生成。}
+  \label{fig:uniscene-pipeline}
+\end{figure}
+
+UniScene 的方法论意义在于它示范了一种\textbf{多模态生成的耦合方式}：不是训练一个巨型的统一生成器，而是选择一个几何信息最完整的模态作为中间表征，让其他模态的生成共享这一表征的结构约束。这一思路与第 8章“占据栅格作为几何与多模态生成之间的枢纽”的判断直接呼应。
+
+
+\subsection{生成机制的趋同：自回归与扩散的融合}
+
+四类生成路线回答的是“生成什么”。生成侧同时出现两条趋势：DrivingWorld 继续做长时自回归；Epona 与 CausalDrive 把自回归和扩散或流匹配结合起来。时间块（chunk）是连续若干帧组成的一段视频：块内各帧可以一起生成，块与块之间按时间先后推进。这样可以同时追求长程因果一致性和单步生成保真度。自回归与扩散在机制上的贡献与瓶颈如图~\ref{fig:ar-vs-diffusion-mechanism} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, minimum width=1.6cm, minimum height=0.7cm,
+                align=center, font=\scriptsize},
+    op/.style={rectangle, rounded corners, draw=second!80!black, thick,
+               fill=second!12, minimum width=1.6cm, minimum height=0.7cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    err/.style={->, thick, red!70, dashed},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \node[font=\small\bfseries, text=structurecolor] at (0, 3.0) {(a) 自回归：因果结构 + 误差累积};
+  \node[box] (x1) at (-2.4, 1.9) {$x_1$};
+  \node[box] (x2) at (-0.8, 1.9) {$x_2$};
+  \node[box] (x3) at (0.8, 1.9) {$x_3$};
+  \node[box] (x4) at (2.4, 1.9) {$x_4$};
+  \draw[arr] (x1) -- (x2);
+  \draw[arr] (x2) -- (x3);
+  \draw[arr] (x3) -- (x4);
+  \draw[err, rounded corners] (x2.south) -- ++(0,-0.8) -- ++(1.6,0) node[midway, below, lbl, text=red!70] {误差注入} -- (x3.south);
+  \node[lbl, text=structurecolor] at (0, 0.3) {每步只依赖历史};
+  \node[lbl, text=red!70] at (0, -0.2) {早期偏差被反复放大};
+
+  \draw[gray!40, thick, dashed] (3.9, 3.2) -- (3.9, -0.6);
+
+  \node[font=\small\bfseries, text=second!80!black] at (7.6, 3.0) {(b) 扩散：全局联合建模 + 单步保真};
+  \node[op] (noise) at (5.6, 1.9) {噪声};
+  \node[op] (d1) at (7.6, 1.9) {去噪};
+  \node[op] (d2) at (9.6, 1.9) {去噪};
+  \draw[arr] (noise) -- (d1);
+  \draw[arr] (d1) -- (d2);
+  \node[lbl, text=second!80!black] at (7.6, 0.3) {对整段帧序列联合建模};
+  \node[lbl, text=red!70] at (7.6, -0.2) {难以灵活长度 + 高延迟};
+  \end{tikzpicture}}
+  \caption{自回归与扩散两种生成机制的贡献与瓶颈。(a) 自回归的因果结构天然支持在线滚动，但误差沿时间累积；(b) 扩散对固定长度帧序列做全局联合建模，单步保真度高，但难以支持灵活长度和长时程预测。}
+  \label{fig:ar-vs-diffusion-mechanism}
+\end{figure}
+
+\subsubsection{自回归的贡献与瓶颈}
+
+自回归生成的核心优势是\textbf{因果结构}：每一帧（或每一个 token）只依赖历史，因此天然支持在线滚动、动作条件化和变长生成。但标准自回归在视频上存在两个瓶颈。第一，逐 token 的离散化会损失视觉细节，使长时生成逐渐模糊或漂移；第二，自回归的误差会沿时间累积，早期预测的偏差被反复注入后续条件，最终导致发散。DrivingWorld 的出发点是第一个瓶颈：它指出经典 GPT 框架为一维上下文设计，缺乏建模视频高维动态的能力；它的解法是同时使用\textbf{下一帧预测}保证时间连贯性、\textbf{下一 token 预测}捕捉空间细节，并引入平衡注意力与掩码策略支持长时预测，从而生成长达 40 秒的高保真视频\cite{drivingworld2026}。这一结果说明，自回归路线的长程一致性可以通过时空分解的 token 化设计显著改善，但离散化带来的细节损失仍然需要其他机制弥补。
+
+\subsubsection{扩散的贡献与瓶颈}
+
+扩散（及流匹配）生成的核心优势是\textbf{单步保真度}：它在连续空间中学习数据分布，能够生成细节丰富、多模态的未来。但标准视频扩散模型依赖对\textbf{固定长度帧序列的全局联合分布建模}，而不是在每个时间步上顺序地构造局部分布，因此难以支持灵活长度、长时程的预测，也难以与轨迹规划在同一个框架中耦合。Epona 的诊断正是针对这一点：它提出自回归扩散世界模型，通过\textbf{解耦的时空分解}将时间动态建模与细粒度未来世界生成分开，再通过\textbf{模块化的轨迹与视频预测}把运动规划和视觉建模整合进端到端框架\cite{epona2025}。解耦的直接收益是：时间维度的滚动由自回归结构承担，空间维度的生成由扩散承担，两者各司其职，从而支持分钟级的连续生成，同时通过 chain-of-forward 训练策略缓解自回归循环中的误差累积\cite{epona2025}。Epona 还展示了学到的世界模型可以作为\textbf{实时运动规划器}，在 NAVSIM 上优于强端到端规划器。
+
+\subsubsection{反应式因果生成：融合的第三种形态}
+
+Epona 的“自回归 + 扩散”解决的是长时生成的结构问题，但没有直接解决\textbf{交互反应性}。CausalDrive 指出现有视频生成模型作为交互模拟器的两个结构性缺陷：布局条件渲染器依赖背景智能体的“oracle”未来轨迹，因此严格非反应式；纯动作条件预测器又缺乏对复杂交互的语义控制，且扩散延迟过高，阻碍闭环策略学习。
+
+CausalDrive 的解法是\textbf{从输入端消除 oracle}：它只以初始前视帧、自车轨迹和宏观文本提示为输入，刻意排除未来 NPC 布局，迫使模型\textbf{内在地预测因果交互}，即其他智能体的行为必须由模型根据自车动作和场景语义推断出来，而不是被预先给定。在生成机制上，它用 Context-Forced DMD 把连续流匹配与自校正蒸馏结合，实现 \textbf{12 FPS} 的实时反应式生成，并将被动视频生成器转变为可玩的神经模拟器\cite{yan2026causaldrive}。CausalDrive 的意义不在于又提出一个融合架构，而在于它把“反应式生成”变成可以用于闭环评估、RL 后训练和人在回路仿真的可玩模拟器。生成机制的融合最终服务于\textbf{交互性}，而不只是保真度。
+
+\subsubsection{融合的三种形态与共同判断}
+
+将 DrivingWorld、Epona 和 CausalDrive 并置，可以看到三种不同的落点，如图~\ref{fig:fusion-three-forms} 所示。DrivingWorld 是视频 GPT，用下一帧预测保持时间连贯，用帧内下一 token 预测补空间细节。Epona 和 CausalDrive 把自回归与扩散或流匹配结合起来。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.6cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    op/.style={rectangle, rounded corners, draw=second!80!black, thick,
+               fill=second!12, text width=2.6cm, minimum height=0.8cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+  \begin{scope}[shift={(-5.5,0)}]
+    \node[font=\small\bfseries, text=red, align=center] at (0, 3.8) {(a) DrivingWorld\\视频 GPT};
+    \node[box] (hist) at (0, 2.6) {历史帧};
+    \node[op, text width=1.1cm, minimum height=0.9cm] (nf) at (-0.75, 1.2) {下一帧\\预测};
+    \node[op, text width=1.1cm, minimum height=0.9cm] (nt) at (0.75, 1.2) {下一\\token};
+    \node[font=\scriptsize, text=second!80!black, above=0.05cm of nf] {时间连贯};
+    \node[font=\scriptsize, text=second!80!black, above=0.05cm of nt] {空间细节};
+    \node[box] (decode) at (0, -0.2) {联合解码};
+    \node[box] (out) at (0, -1.6) {40 秒高保真视频};
+    \draw[arr] (hist.south) -- ++(0,-0.2) -| (nf.north);
+    \draw[arr] (hist.south) -- ++(0,-0.2) -| (nt.north);
+    \draw[arr] (nf.south) -- ++(0,-0.2) -| (decode.north);
+    \draw[arr] (nt.south) -- ++(0,-0.2) -| (decode.north);
+    \draw[arr] (decode) -- (out);
+    \node[lbl, text=structurecolor] at (0, -2.5) {融合在同一解码过程};
+  \end{scope}
+  \begin{scope}[shift={(0,0)}]
+    \node[font=\small\bfseries, text=second!80!black, align=center] at (0, 3.8) {(b) Epona\\时空分解层面融合};
+    \node[box] (in) at (0, 2.6) {历史观测};
+    \node[op] (ar) at (0, 1.2) {自回归\\（时间滚动）};
+    \node[op] (diff) at (0, -0.2) {扩散\\（空间生成）};
+    \node[box] (plan) at (0, -1.6) {分钟级生成\\+ 实时规划};
+    \draw[arr] (in) -- (ar);
+    \draw[arr] (ar) -- (diff);
+    \draw[arr] (diff) -- (plan);
+    \node[lbl, text=second!80!black] at (0, -2.5) {两阶段有意解耦};
+  \end{scope}
+  \begin{scope}[shift={(5.5,0)}]
+    \node[font=\small\bfseries, text=red!70, align=center] at (0, 3.8) {(c) CausalDrive\\因果与实时层面融合};
+    \node[box] (in) at (0, 2.6) {前视帧 + 自车轨迹\\+ 文本（无 oracle）};
+    \node[op] (causal) at (0, 1.2) {内在因果交互\\推断};
+    \node[op] (dmd) at (0, -0.2) {Context-Forced DMD\\流匹配 + 自校正蒸馏};
+    \node[box] (out) at (0, -1.6) {12 FPS 反应式\\神经模拟器};
+    \draw[arr] (in) -- (causal);
+    \draw[arr] (causal) -- (dmd);
+    \draw[arr] (dmd) -- (out);
+    \node[lbl, text=red!70] at (0, -2.5) {融合服务于交互性};
+  \end{scope}
+  \end{tikzpicture}}
+  \caption{三种生成落点。(a) DrivingWorld 用帧间下一帧预测和帧内下一 token 预测生成视频；(b) Epona 以自回归做时间滚动、以扩散做空间生成；(c) CausalDrive 以流匹配和自校正蒸馏做反应式生成。}
+  \label{fig:fusion-three-forms}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{DrivingWorld}：视频 GPT。帧间下一帧预测和帧内下一 token 预测都在自回归解码中完成\cite{drivingworld2026}。
+  \item \textbf{Epona}：在时空分解层面融合：自回归承担时间滚动、扩散承担空间生成，两者被有意解耦为两个阶段，再通过模块化接口耦合\cite{epona2025}。
+  \item \textbf{CausalDrive}：在因果结构与实时性层面融合：流匹配提供连续生成质量，自校正蒸馏提供低延迟与误差纠正，融合的目标是让生成器具备反应式交互能力\cite{yan2026causaldrive}。
+\end{itemize}
+
+三者的共同判断是：\textbf{生成机制的选择不能被“自回归还是扩散”这个二分法穷尽}。更有信息量的区分是：模型在时间维度上是否维持因果结构、单步生成是否依赖迭代去噪、以及这两者在什么粒度上耦合。这一区分直接决定了世界模型能否用于闭环评估（第 11.5 节）和短时程潜在滚动（第 11.7 节）。模态分类仍然有用，但它已经不足以刻画生成侧的技术选择。
+
+
+\section{GAIA 系列：从 GAIA-1 到 GAIA-2}
+
+GAIA 系列是 Wayve 提出的自动驾驶生成式世界模型，其代际演进清晰地刻画了驾驶世界模型从“自回归生成”向“潜在扩散可控生成”的范式迁移。理解这一系列的关键，不在于记住“GAIA-1 用了 Transformer、GAIA-2 用了扩散”这类标签，而在于看清两代模型各自\textbf{如何把驾驶场景的结构化约束注入生成过程}，以及这些注入方式如何决定了它们的控制粒度与适用边界。
+
+GAIA-1 的核心贡献是首次证明：自动驾驶世界模型可以被形式化为一个\textbf{离散序列预测问题}，从而复用语言模型的扩展性。GAIA-2 的核心贡献则是把生成空间从离散 Token 迁移到连续潜在空间，并将条件注入从“粗粒度模态拼接”推进到“细粒度结构化控制”，从而支持多相机时空一致的可控多视角生成。两代模型共享同一个问题意识，即\textbf{世界模型必须对自车动作和其他交通参与者的行为做出可预测、可控制的响应}，但解决路径截然不同。
+
+\begin{table}[htbp]
+  \caption{GAIA-1 与 GAIA-2 的核心设计对比}
+  \label{tab:gaia1-vs-gaia2-design}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.34\textwidth}p{0.34\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{GAIA-1} & \textbf{GAIA-2} \\
+  \midrule
+  生成范式 & 离散 Token 自回归 + 视频扩散解码 & 潜在扩散 \\
+  条件注入 & 模态级拼接（文本、动作标量） & 结构化注入（AdaLN、3D 框、道路语义） \\
+  控制粒度 & 粗粒度（场景级） & 细粒度（自车、智能体、环境、道路） \\
+  相机视角 & 单相机 & 多相机（最多 5 路环视） \\
+  地理覆盖 & 伦敦单一地区 & 英国、美国、德国 \\
+  主要局限 & 缺乏多相机与细粒度控制 & 计算成本与扩散延迟 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\subsection{GAIA-1：离散 Token 自回归世界模型}
+
+\subsubsection{要解决什么问题：把驾驶世界模型变成序列预测}
+
+GAIA-1 的出发点是：自动驾驶世界模型需要同时具备两件事，即\textbf{对未来动态的抽象理解}与\textbf{高保真的视觉生成}。此前的工作往往只占其一：传统的基于模型的强化学习方法能够学习紧凑的潜在状态，但受限于低维表征，难以生成逼真的未来场景；纯粹的视频生成模型能够生成视觉上令人信服的视频，但缺乏对世界动态的显式表征。GAIA-1 的目标是把二者的优势结合起来：用一个世界模型负责“推理场景的高层结构与动态”，再用一个视频扩散解码器负责“把潜在表示翻译回高保真视频”。
+
+\subsubsection{核心机制：三组件架构与自回归序列预测}
+
+GAIA-1 的架构由三个可训练组件构成：\textbf{图像 Token 化器}、\textbf{自回归世界模型}与\textbf{视频扩散解码器}。整体数据流如图~\ref{fig:gaia1-architecture} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    wm/.style={rectangle, rounded corners, draw=second!80!black, thick,
+               fill=second!15, text width=2.8cm, minimum height=1.0cm,
+               align=center, font=\scriptsize},
+    dec/.style={rectangle, rounded corners, draw=third!80!black, thick,
+                fill=third!12, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+    \node[box] (video) at (0, 1.8) {视频};
+    \node[box] (text) at (0, 0.6) {文本};
+    \node[box] (action) at (0, -0.6) {动作标量};
+    \node[box] (tokenizer) at (3.2, 1.8) {图像 Token 化器\\（VQ）};
+    \node[wm] (wm) at (7.0, 0.6) {自回归世界模型\\（6.5B Transformer）};
+    \node[dec] (decoder) at (11.0, 0.6) {视频扩散解码器\\（2.6B 3D U-Net）};
+    \node[box, fill=second!18] (out) at (11.0, -1.2) {高保真驾驶视频};
+
+    \draw[arr] (video) -- (tokenizer);
+    \draw[arr] (tokenizer) -- (wm);
+    \draw[arr] (text) -- (wm);
+    \draw[arr] (action) -- (wm);
+    \draw[arr] (wm) -- (decoder);
+    \draw[arr] (decoder) -- (out);
+    \node[lbl, text=structurecolor] at (1.6, 2.6) {离散化};
+    \node[lbl, text=second!80!black] at (7.0, 1.8) {下一 Token 预测};
+    \node[lbl, text=third!80!black] at (11.0, 1.8) {潜表示 → 像素};
+  \end{tikzpicture}}
+  \caption{GAIA-1 的三组件架构。视频经图像 Token 化器离散化为 Token 序列；文本与动作标量经各自编码器投影到共享表示；自回归世界模型在 Token 序列上预测下一组图像 Token；视频扩散解码器将预测的 Token 翻译回高保真像素视频。}
+  \label{fig:gaia1-architecture}
+\end{figure}
+
+\textbf{第一，图像 Token 化器}。GAIA-1 使用向量量化（VQ）将每一帧视频离散化为 Token 序列。这一步的意义不只是压缩：它把连续的视频预测问题\textbf{转化成了离散序列建模问题}，使世界模型可以复用语言模型的 Transformer 架构与训练范式。
+
+\textbf{第二，自回归世界模型}。世界模型是一个 6.5B 参数的自回归 Transformer，带因果掩码，训练目标是给定所有历史 Token 预测下一组图像 Token。它的输入不只是历史图像 Token，还包括文本 Token 与动作标量投影到同一表示空间后的条件信号；三者被时间对齐，使世界模型能够在生成图像 Token 时同时考虑视觉上下文、语言指令和自车动作。这一设计的直接后果是：GAIA-1 的生成是\textbf{条件于动作的}：改变动作输入，世界模型预测的下一组 Token 就会改变。
+
+\textbf{第三，视频扩散解码器}。世界模型输出的是离散图像 Token，不是像素。视频扩散解码器（2.6B 参数的 3D U-Net，带分解的空间与时间注意力）负责把这些 Token 翻译回高保真视频。由于世界模型工作在 6.25\,Hz 的较低帧率上，解码器还承担时间超分的作用，将输出恢复到 25\,fps。这一分工的关键含义是：\textbf{世界模型的“思考”与解码器的“渲染”是解耦的}：世界模型在紧凑的离散空间中推理动态，解码器只负责视觉保真度。
+
+\subsubsection{训练数据、规模与涌现能力}
+
+GAIA-1 在 \textbf{4,700 小时}的伦敦驾驶数据上训练，世界模型与解码器各训练 15 天（分别使用 64 与 32 块 A100），总参数量超过 9B\cite{hu2023gaia1}。这一规模使 GAIA-1 展现出若干涌现能力：学习高层场景结构与动态、上下文感知、泛化到未见场景，以及对几何关系的理解。从“驾驶世界模型”的角度看，这些能力中最关键的是\textbf{条件于动作的可控生成}：GAIA-1 能够根据文本和动作输入生成不同的未来，而不是只生成“平均的未来”\cite{hu2023gaia1}。
+
+\subsubsection{GAIA-1 的边界}
+
+GAIA-1 的边界由它的两个设计选择直接决定。第一，\textbf{单相机}：世界模型与解码器都围绕单路视频设计，生成的场景无法直接用于需要环视一致性的多相机感知系统。第二，\textbf{粗粒度条件}：文本与动作标量提供了场景级和自车级的控制，但无法精确指定其他交通参与者的位置与行为、道路拓扑的细节或环境属性。这两个边界正是 GAIA-2 的出发点。
+
+
+\subsection{GAIA-2：潜在扩散可控多视角世界模型}
+
+\subsubsection{要解决什么问题：从“能生成”到“能按规格生成”}
+
+GAIA-2 的问题意识可以概括为一句话：驾驶世界模型的瓶颈已经从“能否生成逼真场景”转移到“\textbf{能否按驾驶所需的规格精确生成场景}”。自动驾驶系统需要的是多相机、多智能体、细粒度可控、地理多样的场景，而通用视频生成模型通常只支持有限的几种条件，缺乏多相机能力，时空一致性也往往不足。GAIA-2 的目标是在一个统一的生成框架中同时解决这四个维度：\textbf{多智能体交互、细粒度控制、多相机一致性、地理多样性}\cite{russell2025gaia2}。
+
+\subsubsection{核心机制：潜在扩散架构与结构化条件注入}
+
+GAIA-2 是一个 \textbf{8.4B 参数的潜在扩散世界模型}，取代 GAIA-1 的“离散 Token + 自回归”路线，在连续潜在空间中完成生成\cite{russell2025gaia2}。这一架构切换的动机不是“扩散比自回归更先进”，而是\textbf{连续潜在空间更适合承载细粒度的结构化条件}：离散 Token 的量化损失会削弱精确的位置与动作信号，而连续潜在空间可以更平滑地注入 3D 框、道路语义等连续或高维条件。
+
+GAIA-2 的条件注入是这一节的核心。它的条件不是单一模态的拼接，而是\textbf{按类别分别设计注入通路}，如图~\ref{fig:gaia2-conditioning} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    cond/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                 fill=structurecolor!8, text width=2.4cm, minimum height=0.8cm,
+                 align=center, font=\scriptsize},
+    inject/.style={rectangle, rounded corners, draw=second!80!black, thick,
+                   fill=second!12, text width=2.4cm, minimum height=0.8cm,
+                   align=center, font=\scriptsize},
+    wm/.style={rectangle, rounded corners, draw=third!80!black, thick,
+               fill=third!15, text width=2.6cm, minimum height=1.0cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, rounded corners=3pt},
+    lbl/.style={font=\scriptsize, align=center, text=second!80!black, fill=white, inner sep=2pt}
+  ]
+    \node[cond] (ego)   at (0, 2.4)  {自车动作\\（速度、曲率）};
+    \node[cond] (agent) at (0, 0.8)  {其他智能体\\（3D 边界框）};
+    \node[cond] (env)   at (0, -0.8) {环境因素\\（天气、时间）};
+    \node[cond] (road)  at (0, -2.4) {道路语义\\（车道数、限速、路口）};
+
+    \node[inject] (adaln)   at (5.0, 2.4)  {AdaLN};
+    \node[inject] (boxproj) at (5.0, 0.8)  {3D 框投影\\+ 归一化};
+    \node[inject] (embed)   at (5.0, -1.6) {离散/连续\\嵌入};
+
+    \node[wm] (wm) at (9.5, 0.4) {潜在扩散世界模型};
+    \node[cond, fill=second!18, text width=2.2cm] (out) at (13.3, 0.4) {多相机一致视频};
+
+    \draw[arr] (ego.east) -- (adaln.west);
+    \draw[arr] (agent.east) -- (boxproj.west);
+    \draw[arr] (env.east) -- ++(0.7,0) |- (embed.west);
+    \draw[arr] (road.east) -- ++(0.7,0) |- (embed.west);
+
+    \draw[arr] (adaln.east) -| (7.5, 0.4) -- (wm.west);
+    \draw[arr] (boxproj.east) -| (7.5, 0.4) -- (wm.west);
+    \draw[arr] (embed.east) -| (7.5, 0.4) -- (wm.west);
+
+    \draw[arr] (wm.east) -- (out.west);
+
+    \node[lbl] at (2.5, 2.95) {逐层调制};
+    \node[lbl] at (2.5, 1.35) {空间位置约束};
+    \node[lbl] at (2.72, -1.20) {语义与属性};
+  \end{tikzpicture}}
+  \caption{GAIA-2 的结构化条件注入。自车动作通过自适应层归一化（AdaLN）逐层调制生成网络；其他智能体通过 3D 边界框投影到 2D 并归一化后注入空间约束；环境与道路语义通过离散或连续嵌入进入模型。}
+  \label{fig:gaia2-conditioning}
+\end{figure}
+
+\textbf{自车动作：AdaLN 逐层调制}。连续的自车动作（前向速度与转向曲率）通过\textbf{自适应层归一化}（Adaptive Layer Normalization, AdaLN）注入生成网络。AdaLN 的机制是：动作向量被映射为每一层归一化的缩放与偏移参数，从而在不改变网络权重的情况下调制特征的分布。这一设计使动作信号能够影响生成的每一个阶段，而不是只在输入端被拼接一次。
+
+\textbf{其他智能体：3D 边界框的空间约束}。其他交通参与者（车辆、行人、骑行者）通过 \textbf{3D 边界框}进行条件化：3D 检测器预测的边界框被投影到 2D 图像平面并归一化，模型据此在指定位置放置指定朝向的智能体。这是一种\textbf{架构上强制的空间偏置}：生成的空间布局不是从数据中“涌现”的，而是被 3D 框显式约束的。
+
+\textbf{环境与道路：离散语义与连续嵌入}。天气、时间、可行驶车道数、限速、人行横道、交叉口等\textbf{离散或结构化元数据}通过嵌入进入模型。此外，GAIA-2 还支持\textbf{外部潜在嵌入}（例如来自 Wayve 内部驾驶模型的场景嵌入），以紧凑的形式编码自车动作与场景上下文。相机参数通过加性模块注入，时间戳通过正弦编码+MLP进行编码，进一步扩展了条件空间。
+
+\subsubsection{多相机时空一致性}
+
+GAIA-2 生成的是\textbf{最多 5 路环视相机的视频}，并确保这些视角在空间与时间上保持一致\cite{russell2025gaia2}。这一能力对自动驾驶世界模型是必需的而非可选的：真实的自动驾驶系统使用环视相机进行感知与决策，单相机生成的数据无法直接注入多相机训练管线。GAIA-2 的多相机一致性不仅要求同一时刻不同相机之间的几何对齐，还要求跨时间步的相机间关系保持连贯。这正是多相机视频生成中的核心挑战之一。
+
+\subsubsection{地理多样性与长时稳定生成}
+
+GAIA-2 的训练数据覆盖\textbf{英国、美国、德国}，涵盖不同的通行侧（左侧/右侧）、道路标志体系与车道标线风格\cite{russell2025gaia2}。这使模型能够生成地理上多样的场景，而不是只复现训练数据中的单一地区。在时间维度上，GAIA-2 支持\textbf{长时稳定视频合成}，并允许灵活的操作模式：从完全从零生成新场景，到将动态智能体无缝插入已有视频\cite{russell2025gaia2}。
+
+\subsubsection{安全场景验证：从“能生成”到“能安全地生成”}
+
+GAIA-2 的最终定位是作为自动驾驶训练与验证的\textbf{场景引擎}，因此它的价值必须用“生成场景能否覆盖安全关键的长尾情况”来衡量。GAIA-2 能够系统性地合成\textbf{罕见但安全关键的边缘案例}：突然切入、不可预测的行人行为、模糊路口、不安全自车机动等。Wayve 在 2025 年 3 月的 GAIA-2 发布说明中写道：美国大约每行驶 53.5 万英里发生一次碰撞，撞树约占全部碰撞的 0.064\%\cite{wayve2025gaia2pr}。这里的 0.064\% 是撞树碰撞占全部碰撞的比例。美国国家公路交通安全管理局 2025 年发布的 2023 年交通事故统计显示，警方报告碰撞共 6,138,359 起，首次有害事件为灌木或树木的碰撞 94,391 起，占 1.5\%；其中致命碰撞 2,535 起，占全部致命碰撞的 6.7\%\cite{nhtsa2023trafficsafety}。撞树在全部碰撞中占比不高，GAIA-2 用可控生成来补充这类罕见但安全关键的场景\cite{russell2025gaia2}。
+
+\begin{note}
+GAIA-2 的安全场景验证能力依赖于一个前提：条件化是\textbf{精确且可组合的}。如果模型只能生成“平均的雨天场景”，而无法按需指定“雨天 + 左转 + 行人突然横穿”的组合，它就仍然无法系统地覆盖长尾。GAIA-2 的结构化条件注入正是为了让这种组合式场景生成成为可能。这是它区别于纯文本驱动视频生成模型的关键。
+\end{note}
+
+
+\subsection{两代模型的演进逻辑与边界}
+
+GAIA-1 到 GAIA-2 的演进可以概括为三条主线的同时推进，如图~\ref{fig:gaia-evolution} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, text width=3.6cm, minimum height=1.0cm,
+                align=center, font=\scriptsize},
+    arrow/.style={->, thick, structurecolor},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+    \node[box] (g1) at (0, 0) {\textbf{GAIA-1}\\离散 Token + 自回归\\单相机、粗粒度条件};
+    \node[box, fill=second!15] (g2) at (6.0, 0) {\textbf{GAIA-2}\\潜在扩散 + 结构化条件\\多相机、细粒度控制};
+    \draw[arrow] (g1) -- (g2);
+    \node[lbl, above=0.1cm of g1, text=structurecolor] {生成范式};
+    \node[lbl, above=0.1cm of g2, text=second!80!black] {生成范式};
+    \node[lbl, below=0.1cm of g1] {序列建模};
+    \node[lbl, below=0.1cm of g2] {连续潜在扩散};
+  \end{tikzpicture}}
+  \caption{GAIA 系列的演进逻辑。核心变化不在“生成质量”本身，而在生成范式的迁移与条件注入粒度的细化。}
+  \label{fig:gaia-evolution}
+\end{figure}
+
+\textbf{第一条主线：生成范式从离散自回归迁移到潜在扩散}。GAIA-1 的离散 Token 化使世界模型可以复用语言模型的扩展性，但也引入了量化损失，并限制了细粒度连续条件的注入。GAIA-2 切换到连续潜在扩散，使条件信号可以在连续空间中平滑地调制生成过程，代价是扩散推理的计算成本与延迟。
+
+\textbf{第二条主线：条件注入从“模态拼接”细化到“按类分路”}。GAIA-1 的条件是文本与动作标量被投影到共享表示后与图像 Token 拼接；GAIA-2 为每一类条件设计了专门的注入通路：动作走 AdaLN、智能体走 3D 框投影、环境与道路走嵌入。这一细化使控制粒度明显细化：从场景级走向智能体级和属性级。
+
+\textbf{第三条主线：从单相机到多相机环视}。GAIA-1 的单相机设计使它更适合作为“场景理解与生成”的研究原型；GAIA-2 的多相机一致性使它进入了\textbf{可直接注入自动驾驶训练管线}的工程阶段。
+
+两代模型的边界也由此清晰：GAIA-1 回答了“驾驶世界模型能否被形式化为序列预测”，GAIA-2 回答了“生成能否被精确地按驾驶规格控制”。第 11.5 节将说明，这一“按规格控制”的能力正是闭环评估和多轴诊断的前提：一个无法按需生成对抗场景的模型，无法被系统地用于安全验证。
+
+
+\section{驾驶世界模型的鲁棒性分析}
+
+自动驾驶系统对安全性的要求远高于其他 AI 应用场景。世界模型的预测误差在自动驾驶中可能直接导致安全事故，因此鲁棒性是驾驶世界模型区别于通用世界模型的核心要求。但“鲁棒性”本身是一个含义宽泛的词：它可能指模型在训练分布内保持稳定，可能指模型在分布偏移下不崩溃，也可能指模型在对抗性场景中仍能做出安全决策。如果不先厘清这些层次，讨论“如何提升鲁棒性”就会失去焦点。
+
+本节按“问题定位—分级框架—技术路径—评测边界”组织。第~11.4.1 节说明为什么鲁棒性对驾驶世界模型是结构性的而非附加的；第~11.4.2 节介绍 Jia 等人提出的渐进鲁棒性框架，把鲁棒性分为 1.0 到 3.0 三个阶段；第~11.4.3 节沿四条技术路径展开，包括车辆动力学解耦、混合专家与 LLM 先验、无奖励预训练、对抗自博弈与分布外泛化；第~11.4.4 节讨论鲁棒性评测中容易被忽视的边界。
+
+
+\subsection{鲁棒性为何是驾驶世界模型的核心挑战}
+
+\subsubsection{与通用世界模型的区别：安全性约束}
+
+通用世界模型（如视频生成模型）的失败通常表现为视觉不真实或时序不连贯，这些失败可以被容忍，因为它们不直接导致物理后果。驾驶世界模型的失败则不同：一个错误的预测会通过规划模块转化为转向或制动指令，直接作用于物理世界。因此，驾驶世界模型的设计目标不是“预测得最像”，而是“预测得足够可靠，使下游决策不会因为预测误差而变得不安全”。
+
+这一区别决定了两件事。第一，鲁棒性不能只在视觉指标上衡量。一个在 FVD 或 FID 上表现优异的模型，可能在长时滚动中逐渐偏离合理轨迹，而这种偏离在传统生成指标中不会被显式惩罚。第二，鲁棒性需要覆盖真实驾驶中的多种扰动来源，包括传感器噪声、天气变化、车辆动力学差异和交通参与者的异常行为，而这些扰动在标准数据集中往往被过度平滑或代表不足。
+
+\subsubsection{驾驶世界模型特有的扰动来源}
+
+驾驶世界模型的鲁棒性挑战来自四个层面，如图~\ref{fig:robustness-perturbations} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=4.0cm, minimum height=1.0cm,
+                align=center, font=\scriptsize},
+    wm/.style={rectangle, rounded corners, draw=structurecolor, thick,
+               fill=second!15, text width=3.6cm, minimum height=1.2cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, structurecolor, rounded corners=2pt},
+    lbl/.style={font=\scriptsize, align=center, text=structurecolor}
+  ]
+    \node[box] (sensor) at (0, 3.0) {传感器层面\\（噪声、遮挡、故障）};
+    \node[box] (env)    at (0, 1.0) {环境层面\\（天气、光照、道路拓扑）};
+    \node[box] (agent)  at (0, -1.0) {智能体层面\\（他车异常、行人违规）};
+    \node[box] (ego)    at (0, -3.0) {自车层面\\（动力学差异、负载变化）};
+    \node[wm] (wm) at (7.0, 0) {驾驶世界模型\\鲁棒性要求};
+    \draw[arr] (sensor.east) -| (3.8, 0) -- (wm.west);
+    \draw[arr] (env.east)    -| (3.8, 0) -- (wm.west);
+    \draw[arr] (agent.east)  -| (3.8, 0) -- (wm.west);
+    \draw[arr] (ego.east)    -| (3.8, 0) -- (wm.west);
+    \node[lbl] at (0, -4.0) {扰动来源};
+  \end{tikzpicture}}
+  \caption{驾驶世界模型的四类扰动来源。传感器噪声、环境变化、他车异常行为和自车动力学差异共同构成鲁棒性挑战，任何一层的失败都可能传导为不安全决策。}
+  \label{fig:robustness-perturbations}
+\end{figure}
+
+\textbf{传感器层面}：相机与 LiDAR 的噪声、遮挡、校准漂移甚至硬件故障，会直接污染世界模型的输入。\textbf{环境层面}：天气、光照、道路拓扑的变化属于典型的分布偏移。\textbf{智能体层面}：他车的突然切入、行人的违规横穿属于安全关键的 corner case，在自然数据中极度稀疏。\textbf{自车层面}：不同车辆的动力学参数（质量、轮胎摩擦、转向响应）存在差异，而世界模型如果只在一个固定本体上训练，换车后预测就会失准。
+
+这四层扰动的存在意味着：鲁棒性不能靠单一技术解决，而需要在模型设计、训练信号和部署策略上分别应对。
+
+
+\subsection{渐进鲁棒性框架：从 1.0 到 3.0}
+
+Jia 等人（2025）在综述《Progressive Robustness-Aware World Models in Autonomous Driving》中，从鲁棒性的中心视角对驾驶世界模型进行了系统回顾，并提出了一个渐进鲁棒性框架，将鲁棒性发展分为三个阶段\cite{jia2025progressive}。这一框架的价值在于：它把“鲁棒性”从一个笼统的目标拆成了三个可分别定义、可分别评测的层次，如图~\ref{fig:progressive-robustness} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    stage/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                  fill=structurecolor!8, text width=3.6cm, minimum height=1.8cm,
+                  align=center, font=\scriptsize},
+    arrow/.style={->, thick, structurecolor},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+    \node[stage] (r1) at (0, 0) {\textbf{Robustness 1.0}\\训练分布内稳定\\数据覆盖 + 模型容量};
+    \node[stage, fill=second!15] (r2) at (5.5, 0) {\textbf{Robustness 2.0}\\分布偏移下稳定\\数据增强 + 域适应};
+    \node[stage, fill=third!15] (r3) at (11.0, 0) {\textbf{Robustness 3.0}\\对抗场景下稳定\\物理理解 + 因果推理};
+    \draw[arrow] (r1) -- (r2);
+    \draw[arrow] (r2) -- (r3);
+    \node[lbl, below=0.15cm of r1] {常态驾驶};
+    \node[lbl, below=0.15cm of r2] {未见天气/道路};
+    \node[lbl, below=0.15cm of r3] {长尾/对抗交互};
+  \end{tikzpicture}}
+  \caption{渐进鲁棒性框架。Robustness 1.0 关注训练分布内的稳定性，2.0 关注分布偏移下的泛化，3.0 关注对抗性场景中的安全决策。三个层次的评测标准和所需技术不同。}
+  \label{fig:progressive-robustness}
+\end{figure}
+
+\textbf{Robustness 1.0（基础鲁棒性）}。模型在训练分布内表现稳定，能够处理常规驾驶场景。这一阶段的鲁棒性主要依赖于训练数据的覆盖范围和模型的容量。大多数现有的驾驶世界模型处于这一阶段。
+
+\textbf{Robustness 2.0（分布偏移鲁棒性）}。模型在分布偏移下仍能保持稳定性能，例如面对未见过的天气条件、光照变化或道路拓扑。这一阶段的鲁棒性需要模型具备更强的泛化能力，通常通过数据增强、域适应或鲁棒训练策略来实现。
+
+\textbf{Robustness 3.0（对抗鲁棒性）}。模型在对抗性场景和 corner case 下仍能保持稳定，例如面对突然切入的车辆、恶意干扰或传感器故障。这一阶段的鲁棒性需要模型具备\textbf{内在的物理理解和推理能力}，而不仅仅依赖于数据统计。
+
+\begin{note}
+三个层次之间不是简单的叠加关系。一个在 Robustness 2.0 上表现良好的模型（例如通过域随机化适应了多种天气），未必具备 Robustness 3.0 所需的因果推理能力。渐进框架的意义在于提醒研究者和工程师：\textbf{在声称“鲁棒”之前，需要先明确是在哪一个层次上鲁棒}。
+\end{note}
+
+
+\subsection{鲁棒性提升的四条技术路径}
+
+沿着渐进鲁棒性框架，当前提升驾驶世界模型鲁棒性的技术路径可以归纳为四条，如图~\ref{fig:robustness-paths} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    path/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                 fill=structurecolor!8, text width=2.6cm, minimum height=1.2cm,
+                 align=center, font=\scriptsize},
+    target/.style={rectangle, rounded corners, draw=second!80!black, thick,
+                   fill=second!15, text width=2.4cm, minimum height=1.2cm,
+                   align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+    \node[path] (dyn) at (0, 2.4) {车辆动力学解耦};
+    \node[path] (moe) at (0, 0.8) {混合专家 +\\LLM 先验};
+    \node[path] (reward) at (0, -0.8) {无奖励预训练};
+    \node[path] (adv) at (0, -2.4) {对抗自博弈 +\\分布外泛化};
+    \node[target] (ego) at (5.5, 2.4) {自车层面};
+    \node[target] (corner) at (5.5, 0.8) {智能体层面\\（corner case）};
+    \node[target] (dist) at (5.5, -0.8) {分布偏移\\（环境/交互）};
+    \node[target] (robust) at (5.5, -2.4) {对抗鲁棒性\\（Robustness 3.0）};
+    \draw[arr] (dyn.east) -- (ego.west);
+    \draw[arr] (moe.east) -- (corner.west);
+    \draw[arr] (reward.east) -- (dist.west);
+    \draw[arr] (adv.east) -- (robust.west);
+  \end{tikzpicture}}
+  \caption{鲁棒性提升的四条技术路径及其对应的扰动层面。四条路径分别针对自车动力学差异、corner case、分布偏移和对抗场景。}
+  \label{fig:robustness-paths}
+\end{figure}
+
+\subsubsection{车辆动力学解耦}
+
+驾驶世界模型通常从图像输入中同时学习“环境如何变化”和“自车动作如何影响环境”。这两个过程被耦合在一个潜在的转移函数中，导致模型对自车动力学参数的变化极其敏感：换一辆质量更大、转向响应更慢的车，同一个动作对应的未来就会不同。车辆动力学嵌入的 Dreamer（VDD）提出将自车动力学与环境动力学\textbf{解耦}：环境转移只建模“其他交通参与者和场景如何演化”，自车动力学则用一个独立的模块来处理\cite{vdd2025}。这一分离使世界模型可以跨车辆共享，只需调整动力学模块即可适应新本体\cite{vdd2025}。
+
+\subsubsection{混合专家与 LLM 先验：面向 corner case}
+
+Corner case 的本质是\textbf{罕见但安全关键的交互模式}，在自然分布中稀疏，不能被简单地用“更多数据”解决。WM-MoE 通过三个组件应对这一问题：紧凑的场景表征、LLM 与轻量级时间 Token 化器注入常识先验、以及混合专家架构将复杂 corner case 分解为子问题\cite{liao2026wmmoe}。WM-MoE 在 nuScenes-corner 基准上验证了其在 corner case 和数据缺失条件下的鲁棒性\cite{liao2026wmmoe}。
+
+\subsubsection{无奖励预训练：提升分布偏移下的泛化}
+
+传统的基于模型的强化学习依赖任务特定的奖励函数，而驾驶任务的奖励设计极其困难。InDRiVE 提出了一种\textbf{无奖励的世界模型预训练}方法：使用 DreamerV3 风格的 MBRL 智能体在 CARLA 中预训练，但完全不使用外在奖励，而是用\textbf{潜在集成分歧}作为内在动机来驱动探索。预训练完成后冻结参数，在未见过的城镇和路线上进行零样本部署\cite{khanzada2025indrive}。这一结果的含义是：\textbf{不依赖奖励的探索本身就可以产生可重用的世界模型表征}。
+
+\subsubsection{对抗自博弈与分布外泛化}
+
+Robustness 3.0 要求模型在对抗性场景中保持安全。AWM（Adversarial World Modeling）将对抗鲁棒规划学习形式化为一个约束 min-max 博弈：内层把规划器自己的预测世界模型改写成按角色条件行动的对手，并用反事实信用分配学习稀疏的攻击联盟；外层让自车规划器针对冻结后的对手，优化鲁棒的最佳响应\cite{nie2026awm}。另一条路径是分布外泛化：CounterWeather 利用对应学习做真实且保持场景结构的天气翻译，把晴天视频转换为雨、雪、雾等恶劣条件，从而生成覆盖长尾天气的合成数据\cite{realweather2025}。
+
+
+\subsection{鲁棒性评测的边界与开放问题}
+
+视觉质量不等于鲁棒性。Jia 等人的综述明确指出，自动驾驶世界模型在 FID、FVD 等统计分布相似性指标上持续进步，但这种进步并未线性转化为对驾驶安全或系统稳定性的可靠提升\cite{jia2025progressive}。许多模型在短期预测窗口内表现稳定，但随着预测时间延长，场景结构和运动轨迹逐渐偏离合理范围，而这种偏离在传统生成指标中不被显式惩罚。
+
+一个值得注意的实证发现是：基于三维或四维空间表征的世界模型，在多个实验设置中表现出更强的一致性和稳定性。这一观察暗示，\textbf{鲁棒性更容易从结构化空间建模中涌现，而非从纯粹的感知级生成中涌现}。其可能的原因是：结构化表征显式编码了空间约束，使模型在分布偏移下仍然受到几何一致性的“锚定”。
+
+
+\section{闭环仿真与多轴评估：从单一成功率到分轴诊断}
+
+第~11.4 节讨论了驾驶世界模型的鲁棒性问题，其中一个反复出现的判断是：视觉指标上的进步并不线性转化为安全性的提升。这一判断在评测层面的直接后果是：\textbf{仅仅比较开环预测精度，不足以判断一个驾驶世界模型是否“有用”}。一个在 FVD 或 PSNR 上表现优异的模型，可能在闭环控制中因为误差累积而迅速偏离合理轨迹。
+
+本节沿“评测范式的转变—闭环仿真的实现—多轴诊断的展开”组织。第~11.5.1 节说明从开环精度到闭环任务成功率的范式转变。第~11.5.2 节以 HUGSIM 为例，说明基于 3D 高斯泼溅的闭环仿真器。第~11.5.3 节介绍 WorldLens 与 NAVSIM v2 两条多轴评估路线。第~11.5.4 节以 WoTE 为例，说明 BEV 世界模型如何被用于在线轨迹评估。第~11.5.5 节讨论闭环评测的统计显著性与成本-效益权衡。
+
+
+\subsection{从开环精度到闭环任务成功率}
+
+\subsubsection{开环评测的根本局限}
+
+开环评测比较的是\textbf{预测轨迹}与\textbf{真实轨迹}之间的误差，常用的指标包括位移误差（L2）、碰撞率（在离线数据上计算）以及 BEV 空间中的 IoU。这类评测的计算成本低、可复现性高，因此在早期工作中被广泛采用。但它的局限是结构性的：\textbf{开环评测不测试“预测误差如何影响后续决策”}。
+
+一个具体的例子可以说明这一局限。假设一个世界模型在某个路口预测自车将直行，而真实轨迹是左转。在开环评测中，这个错误会以 L2 误差的形式被记录。但在闭环中，如果规划器基于“直行”的预测选择了直行动作，那么后续的观测将完全不同于真实数据，因为自车实际上没有左转，因此后续的场景演化不再对应任何真实轨迹。开环评测无法捕捉这种\textbf{误差反馈效应}。两种评测范式的差异如图~\ref{fig:open-loop-vs-closed-loop} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.4cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    errbox/.style={rectangle, rounded corners=4pt, draw=red!70, thick,
+                   fill=red!8, text width=2.4cm, minimum height=0.9cm,
+                   align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth, rounded corners=5pt},
+    time/.style={->, thick, gray!60, dashed, >=Stealth},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[font=\small\bfseries, text=structurecolor] at (0, 3.5) {(a) 开环评测};
+    \node[box] (data) at (0, 2.2) {真实历史数据};
+    \node[box] (pred) at (0, 0.8) {单步/多步预测};
+    \node[errbox] (err) at (0, -0.6) {与真值比较误差};
+    \draw[arr] (data) -- (pred);
+    \draw[arr] (pred) -- (err);
+    \node[lbl] at (0, -1.8) {静态比对，不产生交互};
+
+    \draw[gray!40, thick, dashed] (2.8, 4.0) -- (2.8, -2.5);
+
+    \node[font=\small\bfseries, text=second!80!black] at (7.8, 3.5) {(b) 闭环评测};
+    \node[box] (state) at (5.3, 2.2) {当前状态 \(s_t\)};
+    \node[box, fill=second!15] (policy) at (10.3, 2.2) {策略/规划器};
+    \node[box, fill=third!15] (wm) at (10.3, -0.4) {世界模型};
+    \node[box] (next) at (5.3, -0.4) {下一状态 \(s_{t+1}\)};
+    \draw[arr] (state.east) -- (policy.west);
+    \draw[arr] (state.south east) -- node[midway, fill=white, inner sep=1pt, font=\scriptsize, text=black!70] {\(s_t\)} (wm.north west);
+    \draw[arr] (policy.south) -- node[midway, right=2pt, lbl] {动作 \(a_t\)} (wm.north);
+    \draw[arr] (wm.west) -- (next.east);
+    \draw[time] (next.north) -- (state.south)
+        node[midway, fill=white, inner sep=3pt, align=center, font=\scriptsize, text=gray!80] {时间推移\\ \(t \to t+1\)};
+    \node[lbl] at (7.8, -1.8) {误差累积，改变分布};
+  \end{tikzpicture}}
+  \caption{开环评测与闭环评测的数据流对比。(a) 开环评测在静态数据上比对预测与真值，无法捕捉误差反馈；(b) 闭环评测中，策略与世界模型形成反馈回路，早期的预测误差会改变后续的状态分布。}
+  \label{fig:open-loop-vs-closed-loop}
+\end{figure}
+
+\subsubsection{闭环评测的定义与代价}
+
+闭环评测将世界模型嵌入决策回路：智能体在当前观测下选择动作，世界模型预测动作的后果，智能体基于预测更新策略，执行动作并观测新状态，如此循环直到任务结束。闭环评测的核心指标是\textbf{任务成功率}。
+
+这一范式的优势是它直接测试了模型作为“环境代理”的能力：如果世界模型对动作的响应不准确，闭环中的误差会逐步累积，最终表现为任务失败或碰撞。因此，闭环成功率是一个比开环 L2 误差更接近“世界模型是否有用”的指标。
+
+但闭环评测的代价同样显著。第一，\textbf{计算成本高}：每个评测回合都需要智能体与环境反复交互，无法像开环评测那样在静态数据集上一次性完成。第二，\textbf{可复现性低}：闭环结果受初始条件、环境随机性和策略随机采样的影响。第三，\textbf{评测平台本身的质量直接决定结论的可信度}：如果仿真环境与真实世界差距过大，闭环成功率就无法外推到真实部署。
+
+\begin{definition}[闭环评测] \label{def:closed-loop-ad}
+闭环评测把驾驶系统放进决策回路，执行任务并记录结果。一种做法是仿真器闭环：系统根据当前观测选择动作，下一观测由仿真器给出，Bench2Drive 属于这一类。另一种做法是把世界模型放进回路：系统根据当前观测选择动作，世界模型预测动作后果，系统再据此更新。两种闭环的核心指标都可以是任务成功率，但下一观测的来源不同。
+\end{definition}
+
+\subsubsection{Bench2Drive 与开环-闭环鸿沟的实证}
+
+Bench2Drive 是自动驾驶领域专门评估端到端系统的闭环基准。它在同一套路线上同时报告开环平均 L2 和闭环驾驶得分。UniAD-Base 的开环平均 L2 为 0.73，闭环驾驶得分为 45.81，路线成功率为 16.36\%。VAD 的开环平均 L2 为 0.91，闭环驾驶得分为 42.35，路线成功率为 15.00\%。这两组数的排序一致：UniAD-Base 的 L2 更小，闭环得分也更高。DriveAdapter 的开环平均 L2 为 1.01，差于 UniAD-Base，闭环驾驶得分却是 64.22，路线成功率为 33.08\%。论文表中 DriveAdapter 带星号，表示使用了专家特征蒸馏\cite{jia2024bench2drive}。Think2Drive 在潜在世界模型中训练强化学习策略，评测时读取边界框、高精地图和交通灯等特权观测。Bench2Drive 把传感器输入方法和特权输入方法分开排名，驾驶得分随评测协议变化。
+
+这一实证结果的含义不是“闭环评测比开环评测更好”，而是\textbf{两者测量的是不同层次的能力}。开环评测测量“在给定真实历史的前提下，下一帧或下一段轨迹预测得有多准”；闭环评测测量“当模型自己的预测成为后续决策的输入时，系统还能否完成任务”。DriveAdapter 的开环 L2 更大，闭环驾驶得分却更高，说明两个层次上的排序可以不一致，而后者才是部署时真正相关的。
+
+PerlAD 把世界模型放进这条闭环里。它在 Bench2Drive 上取得 78.70 的驾驶得分，比 Raw2Drive 的 71.36 高 7.34 分，相对提升 10.29\%\cite{gao2026perlad}。
+
+
+\subsection{HUGSIM：基于 3D 高斯泼溅的闭环仿真}
+
+\subsubsection{要解决什么问题：闭环仿真需要“真实感 + 可交互”}
+
+闭环评测需要一个仿真环境。传统的仿真器要么基于规则和手工建模（如 CARLA 的默认场景），真实感不足；要么基于神经渲染（如 NeRF），渲染质量高但推理速度慢，难以支持实时闭环交互。HUGSIM 的目标是在两者之间取得平衡：\textbf{用 3D 高斯泼溅（3DGS）从真实驾驶数据重建场景，使渲染既写实又实时，同时支持基于控制命令的动态交互}\cite{zhou2026hugsim}。
+
+HUGSIM 的出发点是一个具体的工程事实：闭环场景中的视角分布与训练视角不同。在开环重建中，相机通常沿着训练轨迹运动；但在闭环中，自车会根据策略偏离原始轨迹，产生\textbf{视角外推}（viewpoint extrapolation）和 \textbf{360 度车辆渲染}的需求。如果重建模型只见过训练视角，闭环中的新视角就会出现严重的伪影。
+
+\subsubsection{核心机制：3DGS 重建 + 实时渲染 + 闭环交互}
+
+HUGSIM 的架构由三个模块构成，如图~\ref{fig:hugsim-architecture} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    sim/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+                fill=second!15, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth, rounded corners=5pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[box] (real)   at (0, 1.5) {真实驾驶数据};
+    \node[sim] (recon)  at (4.0, 1.5) {3D 高斯重建};
+    \node[sim] (render) at (8.0, 1.5) {实时渲染};
+    \node[box] (obs)    at (12.0, 1.5) {闭环观测 \(o_t\)};
+    \node[box] (policy) at (12.0, -1.5) {策略/规划器};
+    \node[sim] (ctrl)   at (8.0, -1.5) {控制命令 \(a_t\)};
+    \node[sim] (update) at (4.0, -1.5) {状态更新};
+    \draw[arr] (real) -- (recon);
+    \draw[arr] (recon) -- (render);
+    \draw[arr] (render) -- (obs);
+    \draw[arr] (obs) -- (policy);
+    \draw[arr] (policy) -- (ctrl);
+    \draw[arr] (ctrl) -- (update);
+    \draw[arr] (update.north) -- (render.south);
+    \node[lbl, text=second!80!black] at (6.0, 0) {视角更新 / 闭环交互};
+  \end{tikzpicture}}
+  \caption{HUGSIM 的闭环仿真架构。真实驾驶数据经 3D 高斯重建为可渲染的场景；渲染模块支持闭环中的新视角合成；控制命令驱动自车和智能体的状态更新，形成完整的闭环。}
+  \label{fig:hugsim-architecture}
+\end{figure}
+
+\textbf{3D 高斯重建模块}：从真实驾驶数据（nuScenes、Waymo、KITTI-360、PandaSet）中重建三维场景，将捕获的 2D RGB 图像提升到 3D 空间。重建后的场景以高斯原语的形式存储，支持高质量的新视角合成。
+
+\textbf{实时渲染模块}：解决闭环场景中的两个渲染挑战，即视角外推（自车偏离训练轨迹时的视角）和 360 度车辆渲染（自车与周围车辆的完整外观）。这一模块的设计目标是使闭环中的任意视角都保持合理的视觉质量。
+
+\textbf{闭环交互模块}：基于控制命令动态更新自车和智能体的状态与观测，形成完整的闭环。这一模块使 HUGSIM 不仅仅是一个重建可视化工具，而是一个\textbf{可交互的评测环境}。
+
+\subsubsection{基准覆盖与局限}
+
+HUGSIM 提供了超过 70 个序列的基准测试，涵盖 KITTI-360、Waymo、nuScenes 和 PandaSet，以及超过 400 个不同场景\cite{zhou2026hugsim}。与基于规则或手工建模的仿真环境相比，HUGSIM 能够更真实地重建真实场景的视觉外观和几何结构，同时支持完整的闭环交互。
+
+HUGSIM 的闭环综合分叫作 \textbf{HD-Score}（HUGSIM Driving Score，HUGSIM 驾驶得分）。它在每个时刻综合无碰撞、可行驶区域合规、碰撞时间和舒适度，再对整段仿真取平均，最后乘以路线完成比例\cite{zhou2026hugsim}。后文报告的闭环数字，若写明来自 HUGSIM，指的就是这一分数。
+
+HUGSIM 的局限同样需要明确。第一，\textbf{3DGS 重建的几何精度受限于输入视角的覆盖}：在训练视角稀疏的区域，重建可能不完整。第二，\textbf{闭环仿真器的“真实性”仍然是近似的}：即使渲染质量很高，物理交互仍然由简化的动力学模型处理。第三，\textbf{评测结论的可信度依赖于仿真器的保真度}：一个在 HUGSIM 上得分高的模型，如果其失败模式恰好是 HUGSIM 未能模拟的，那么在真实世界中可能仍然脆弱。
+
+
+\subsection{多轴评估：WorldLens 与 NAVSIM v2}
+
+\subsubsection{为什么要从“一个分数”走向“一组诊断”}
+
+HUGSIM 和 Bench2Drive 解决了“有没有闭环”的问题，但它们仍然输出一个汇总的驾驶得分。一个模型可能在总分上表现良好，却在某个关键维度上系统性地失败，例如几何一致性差但在训练分布内视觉上不明显，或者动作跟随精度低但在特定场景组合下被其他指标掩盖。\textbf{一个汇总分数无法告诉研究者“模型在哪一个轴上失败”}。
+
+两项工作从不同角度回应了这一缺口。WorldLens（2026）把世界模型保真度拆解为五个方面、24 个细粒度指标，使失败模式可以被定位；NAVSIM v2（CoRL 2025）用扩展预测驾驶模型得分（EPDMS）在 navhard 分割上专门测试模型对挑战性边缘情况的鲁棒性\cite{cao2025navsimv2}。两者共同代表了评估范式从“单一成功率”向“分轴诊断”的转变，如图~\ref{fig:multi-axis-eval} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    root/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                 fill=structurecolor!10, text width=3.0cm, minimum height=1.2cm,
+                 align=center, font=\scriptsize},
+    wm/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+               fill=second!15, text width=2.8cm, minimum height=1.0cm,
+               align=center, font=\scriptsize},
+    nav/.style={rectangle, rounded corners=4pt, draw=red!70, thick,
+                fill=red!10, text width=2.8cm, minimum height=1.0cm,
+                align=center, font=\scriptsize},
+    leaf/.style={rectangle, rounded corners=3pt, draw=black!30, thick,
+                 fill=white, text width=2.8cm, minimum height=0.6cm,
+                 align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth, rounded corners=4pt},
+    curve/.style={->, thick, black!60, >=Stealth}
+  ]
+    \node[root] (bench) at (0, 0) {\textbf{传统评测基准}\\（Bench2Drive 等）\\单一汇总得分};
+    \node[wm] (worldlens) at (5.0, 2.0) {\textbf{WorldLens}\\（5 维 24 项）};
+    \node[nav] (navsim) at (5.0, -2.0) {\textbf{NAVSIM v2}\\（navhard 专项）};
+    \draw[curve] (bench.east) to[out=0, in=180] (worldlens.west);
+    \draw[curve] (bench.east) to[out=0, in=180] (navsim.west);
+    \node[leaf] (gen)   at (9.8, 3.6) {生成真实感};
+    \node[leaf] (geom)  at (9.8, 2.8) {几何一致性};
+    \node[leaf] (act)   at (9.8, 2.0) {动作跟随};
+    \node[leaf] (down)  at (9.8, 1.2) {下游任务};
+    \node[leaf] (human) at (9.8, 0.4) {人类偏好};
+    \draw[thick, second!80!black, rounded corners=3pt] (worldlens.east) -- ++(0.5, 0) coordinate (bus);
+    \draw[arr] (bus) |- (gen.west);
+    \draw[arr] (bus) |- (geom.west);
+    \draw[arr] (bus) -- (act.west);
+    \draw[arr] (bus) |- (down.west);
+    \draw[arr] (bus) |- (human.west);
+  \end{tikzpicture}}
+  \caption{从单一指标向多轴诊断的演进。Bench2Drive 等基准输出一个汇总的驾驶得分，而 WorldLens 把生成世界模型的保真度拆成五个互补维度，NAVSIM v2 则引入 navhard 分割来专门诊断困难场景下的鲁棒性。}
+  \label{fig:multi-axis-eval}
+\end{figure}
+
+\subsubsection{WorldLens：五维全谱评估}
+
+WorldLens 是 CVPR 2026 的口头报告工作，其核心判断是：\textbf{生成世界模型正在重塑具身 AI，但现有评估缺乏一种统一的方式来衡量生成的“世界”是否保持了几何、遵守了物理规律、或支持了可靠的控制}\cite{liang2026worldlens}。WorldLens 的解决方案是构建一个全谱基准，从五个互补的方面评估世界模型：
+
+\begin{itemize}
+  \item \textbf{生成}：像素级视觉质量与真实性；
+  \item \textbf{重建}：从生成视频重建为 4D 高斯场后的几何一致性；
+  \item \textbf{动作跟随}：生成是否对给定动作做出正确响应；
+  \item \textbf{下游任务}：生成的场景能否支撑规划或感知任务；
+  \item \textbf{人类偏好}：人类评估者对生成结果的主观判断。
+\end{itemize}
+
+这五个方面共同覆盖了\textbf{视觉真实感、几何一致性、物理合理性和功能可靠性}。WorldLens 在多个代表性模型上的评估揭示了一个没有任何单一模型能够回避的结论：\textbf{纹理较强的模型往往违反物理规律，几何稳定的模型缺乏行为保真度}，没有任何现有世界模型在所有维度上普遍优异\cite{liang2026worldlens}。
+
+WorldLens 的方法论贡献不止于指标设计。它进一步构建了 \textbf{WorldLens-26K}，一个包含数值分数和文本理由的大规模人类标注视频数据集，并蒸馏出 \textbf{WorldLens-Agent}，一个可扩展、可解释的自动评估模型。评估还给出一个具体数字：即使最强模型，在人类真实感评分上也只达到 10 分中的 2---3 分\cite{liang2026worldlens}。
+
+\subsubsection{NAVSIM v2：EPDMS 与 navhard 分割}
+
+NAVSIM v2\cite{cao2025navsimv2} 从另一个维度推进了分轴诊断。它用 \textbf{EPDMS}（Extended Predictive Driver Model Score，扩展预测驾驶模型得分）替代单一的 \textbf{PDMS}（Predictive Driver Model Score，预测驾驶模型得分），并在 \textbf{navhard} 分割上专门测试模型对挑战性边缘情况的鲁棒性。PDMS 是 NAVSIM v1 的综合驾驶分：先检查有没有责任碰撞、有没有驶出可行驶区域，再综合路线进度、碰撞时间和舒适度。navhard 的设计意图是：在常规 navtest 上表现良好的模型，可能在困难场景中系统性崩溃，而一个汇总分数会掩盖这种差异。
+
+2026 年的驾驶世界模型已经在 NAVSIM v2 生态上形成了可比较的坐标。DriveFuture 在 NAVSIM-v2 navhard 上达到 \textbf{55.5 EPDMS}、navtest 上 \textbf{89.9 EPDMS}、NAVSIM-v1 navtest 上 \textbf{90.7 PDMS}，并声称截至 2026 年 4 月在 navhard 排行榜上排名第一\cite{hong2026drivefuture}。这些数字说明：\textbf{评估已经同时使用常规分割和困难分割，并且将二者分开报告}。
+
+\begin{remark}
+NAVSIM v2 的规划器一次提交轨迹，环境状态不回灌给规划器，EPDMS 衡量这段伪仿真上的驾驶表现。WorldLens 从生成、重建、动作跟随、下游任务和人类偏好等维度诊断生成保真度。闭环任务成功率由 HUGSIM 和 Bench2Drive 这类交互评测给出。这与第~13章 L0---L7 评测阶梯中“从生成结果本身像不像、准不准，到基于预测能不能做成任务”的划分是一致的，但驾驶场景的特殊性在于：它同时要求几何正确性、动作响应性和安全约束，而这些轴之间并不总是正相关。
+\end{remark}
+
+
+\subsection{WoTE：基于 BEV 世界模型的在线轨迹评估}
+
+\subsubsection{要解决什么问题：端到端驾驶需要在线轨迹评估}
+
+端到端自动驾驶将感知、预测和规划集成到一个可微框架中，但一个有效的\textbf{在线轨迹评估}机制仍然不可或缺。给定多个候选轨迹，系统需要判断哪一条是安全的。最直接的做法是用一个独立的评估器对每条轨迹打分，但这样的评估器通常不显式建模环境的动态演化。WoTE 的核心洞察是：\textbf{如果世界模型能够预测给定轨迹的未来 BEV 状态，那么轨迹评估就可以基于“这条轨迹会导致什么样的未来”来进行}\cite{li2025wote}。
+
+\subsubsection{核心机制：BEV 世界模型 + 轨迹评估}
+
+WoTE 是一个端到端驾驶框架，其核心是用 \textbf{BEV 世界模型}预测未来 BEV 状态，并以此作为轨迹评估的基础\cite{li2025wote}。整体流程如图~\ref{fig:wote-architecture} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.0cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    wm/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+               fill=second!15, text width=2.2cm, minimum height=0.8cm,
+               align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth},
+    curve/.style={->, thick, black!60, >=Stealth, rounded corners=8pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+    \node[box, text width=1.7cm] (obs) at (0, 0) {当前观测};
+    \node[box, text width=1.7cm] (traj) at (2.5, 0) {轨迹生成};
+    \draw[arr] (obs) -- (traj);
+    \node[box, text width=1.7cm] (t1) at (5.1, 1.7) {候选轨迹 1};
+    \node[box, text width=1.7cm] (t2) at (5.1, 0) {候选轨迹 2};
+    \node[box, text width=1.7cm] (t3) at (5.1, -1.7) {候选轨迹 3};
+    \draw[curve] (traj.east) to[out=0, in=180] (t1.west);
+    \draw[arr] (traj.east) -- (t2.west);
+    \draw[curve] (traj.east) to[out=0, in=180] (t3.west);
+    \node[wm, text width=1.7cm] (wm1) at (7.8, 1.7) {BEV 预测};
+    \node[wm, text width=1.7cm] (wm2) at (7.8, 0) {BEV 预测};
+    \node[wm, text width=1.7cm] (wm3) at (7.8, -1.7) {BEV 预测};
+    \draw[arr] (t1) -- (wm1);
+    \draw[arr] (t2) -- (wm2);
+    \draw[arr] (t3) -- (wm3);
+    \node[box, fill=third!15, text width=1.9cm, minimum height=1.0cm] (eval) at (10.7, 0) {轨迹评估器\\(打分)};
+    \node[box, text width=1.7cm, fill=second!18] (best) at (13.5, 0) {最优轨迹};
+    \draw[curve] (wm1.east) to[out=0, in=180] (eval.west);
+    \draw[arr] (wm2.east) -- (eval.west);
+    \draw[curve] (wm3.east) to[out=0, in=180] (eval.west);
+    \draw[arr] (eval) -- (best);
+  \end{tikzpicture}}
+  \caption{WoTE 的在线轨迹评估架构。轨迹生成器输出多个候选轨迹，BEV 世界模型为每个候选预测对应的未来 BEV 状态，轨迹评估器基于预测的未来状态进行打分，并选择最优轨迹。}
+  \label{fig:wote-architecture}
+\end{figure}
+
+WoTE 的 BEV 世界模型与图像级世界模型相比具有\textbf{延迟效率优势}：BEV 空间的预测比像素空间的生成快得多，适合在线使用。更重要的是，BEV 世界模型可以\textbf{无缝地使用现成的 BEV 空间交通模拟器进行监督}，而不需要像素级的真实未来视频。WoTE 在 NAVSIM 和基于 CARLA 的闭环 Bench2Drive 上均取得了最先进的结果\cite{li2025wote}。
+
+\subsubsection{边界}
+
+WoTE 的 BEV 世界模型提供了延迟效率，但也继承了 BEV 表征的固有限制：高度信息和遮挡关系被压缩到二维平面。对于需要精确三维几何的轨迹评估，BEV 预测可能不足以支撑可靠的判断。
+
+
+\subsection{闭环评测的统计显著性与成本-效益权衡}
+
+\subsubsection{为什么闭环评测需要统计显著性分析}
+
+闭环评测的结果受多种随机因素影响：初始条件、环境随机性、智能体策略的随机采样，以及世界模型本身的随机性。因此，一个模型在 10 次评测中成功 7 次，另一个模型成功 8 次，并不能直接得出后者更优的结论，因为差异可能来自随机波动。
+
+对闭环结果进行统计显著性分析，至少需要报告\textbf{均值、方差和置信区间}。同一批路线上的成功或失败是成对的 0/1 结果，比较两个模型时用 McNemar 检验。驾驶得分这类连续结果再用配对检验。这一要求在实践中的困难在于：闭环评测的计算成本使得收集足够多的独立评测回合变得昂贵，而独立评测回合的数量直接决定了统计功效。
+
+\subsubsection{成本-效益权衡}
+
+闭环评测的成本-效益权衡可以概括为三个层次：
+
+\begin{itemize}
+  \item \textbf{开环评测}：成本最低，可复现性最高，但只测量预测精度的一个侧面，不测试误差反馈和动作响应；
+  \item \textbf{闭环仿真评测}：成本中等，直接测试任务成功率，但受仿真器保真度影响，且需要统计显著性分析来控制随机噪声；
+  \item \textbf{真实道路测试}：成本最高，保真度最高，但无法系统性地覆盖长尾场景，且安全风险不可接受。
+\end{itemize}
+
+一个合理的评测策略不是在三者中选择一个，而是\textbf{分层使用}：开环评测用于快速筛选和大规模比较，闭环仿真用于验证候选模型在交互中的行为，真实道路测试用于最终的安全确认。HUGSIM、Bench2Drive、WorldLens 和 NAVSIM v2 各自覆盖了这一谱系的不同位置，而第~13章将讨论的 L0-L7 评测阶梯则为这些不同层次的指标提供了统一的概念框架。
+
+\begin{remark}
+闭环评测的一个核心挑战是：世界模型不仅需要准确预测未来状态，还需要对自车动作做出正确的响应。如果世界模型对动作的响应不准确，闭环控制会基于错误的预测做出决策，导致误差逐步累积。因此，闭环评估对世界模型的“动作耦合性”提出了比开环评估更高的要求。
+\end{remark}
+
+
+\section{决策对齐的端到端世界模型：从潜在预测到规划形塑表征}
+
+第~11.5 节讨论了闭环评测的重要性，并揭示了一个核心现实：单纯追求预测精度的提升，并不必然转化为闭环控制性能的提升。这一张力在端到端自动驾驶世界模型的设计中体现得最为深刻。本节将聚焦于 2025---2026 年间最重要的演进趋势之一：端到端世界模型正从“仅仅学习未来潜在表征，并将其作为辅助信号”，转向\textbf{“直接以决策需求为目标来塑造未来表征”}。
+
+本节沿“范式转变—第一代基础—第二代决策对齐—核心机制剖析—工程极简与评测”展开。第~11.6.1 节阐述为什么需要从“被动预测”走向“主动决策对齐”。第~11.6.2 节介绍第一代“潜在世界模型 + 规划”的基础框架与局限。第~11.6.3 至 11.6.5 节分别剖析 PlanWAM 的“规划形塑”、ForeDrive 与 DriveFuture 的“条件化耦合”，以及 DA-WAM 的“动作特定决策信息性”。第~11.6.6 节讨论 ReDrive 与 EponaV2 所代表的“推理时极简”与“全面未来推理”趋势。
+
+
+\subsection{范式转变：从“预测未来”到“决策对齐”}
+
+\subsubsection{关键概念辨析：预测精度不等于决策效用}
+
+在早期的端到端方案中，世界模型的主要角色是“特征增强器”或“预训练目标”。典型做法是训练一个潜在世界模型去预测下一时刻的特征，然后将这个预测结果作为辅助损失，或者与当前特征拼接后送入规划器。这些方法的隐含假设是：\textbf{只要未来表征预测得足够准，规划器就能利用它做出更好的决策}。
+
+但 2026 年的多项研究（如 D-JEPA、ForeDrive、DA-WAM）共同指出了一个结构性缺陷：\textbf{预测得准，不等于决策得好}。D-JEPA 明确提出了\textbf{决策局部预测差距}（Decision-Local Prediction Gap）的概念：在少数几个竞争执行权的候选未来中，一个在预测空间中被认为距离目标更近的候选，实际执行的成功率可能反而低于另一个可用候选\cite{liu2026djepa}。这是因为，预测模型优化的目标通常是“还原真实特征”或“最小化距离误差”，而不是“判别哪一个动作能带来安全成功”。预测误差小的空间，未必与决策收益高的空间一致。
+
+\subsubsection{第二代范式：决策对齐的世界模型}
+
+为了弥合这一差距，第二代端到端世界模型（2026 年集中涌现）的核心思想是：\textbf{世界模型不应只是一个被动拟合环境动态的预测器，而应是一个被决策目标（即规划任务）主动塑造的表征学习器}。换言之，未来的潜在表征应该\textbf{直接服务于轨迹的选择与生成}，而不是作为“先预测、后使用”的级联模块。
+
+这一代工作的共同设计逻辑体现在三个层面：
+\begin{itemize}
+  \item \textbf{表征层}：学习到的不再是普适的、面向视觉重建的潜在特征，而是“对规划有用”的决策相关特征；
+  \item \textbf{耦合层}：未来表征不再是事后的辅助信号，而是作为规划器推理的直接\textbf{条件}或\textbf{上下文}，与规划过程紧密耦合；
+  \item \textbf{优化层}：规划损失（如轨迹回归或打分损失）的梯度能够部分或全部地回流，塑造未来表征的几何结构。
+\end{itemize}
+
+这一范式转变可以由 PlanWAM、ForeDrive 和 DriveFuture 从不同维度实现，如图~\ref{fig:decision-aligned-evolution} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.4cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth},
+    grad/.style={->, thick, red!60, dashed, >=Stealth, rounded corners=8pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[font=\small\bfseries, text=structurecolor] (title_a) at (0, 2.6) {(a) 第一代：解耦预测};
+    \node[box] (wm1) at (0, 1.5) {世界模型};
+    \node[box, fill=gray!15] (pred1) at (3.6, 1.5) {预测特征};
+    \node[box] (plan1) at (7.2, 1.5) {规划器};
+    \draw[arr] (wm1) -- (pred1);
+    \draw[arr] (pred1) -- (plan1);
+    \node[lbl, text=gray!60] at (5.4, 0.8) {辅助信号 / 无梯度回流};
+
+    \node[font=\small\bfseries, text=second!80!black] (title_b) at (0, -0.6) {(b) 第二代：决策对齐};
+    \node[box, fill=second!15] (wm2) at (0, -1.8) {世界模型};
+    \node[box, fill=second!15] (repr) at (3.6, -1.8) {决策对齐表征};
+    \node[box] (plan2) at (7.2, -1.8) {规划器};
+    \draw[arr] (wm2) -- (repr);
+    \draw[arr] (repr) -- (plan2);
+    \draw[grad] (plan2.north) -- (7.2, -0.8) -- node[above, lbl, text=red!60] {规划目标梯度塑造} (0, -0.8) -- (wm2.north);
+  \end{tikzpicture}}
+  \caption{从第一代解耦预测到第二代决策对齐的范式转变。第二代将规划损失与未来表征学习耦合，使表征直接服务于轨迹生成。}
+  \label{fig:decision-aligned-evolution}
+\end{figure}
+
+
+\subsection{第一代基础：潜在世界模型 + 规划}
+
+在讨论第二代之前，有必要回顾第一代方法的典型设计。World4Drive 与 LAW 是这一范式的代表\cite{zheng2025world4drive,li2024law}。它们通过视觉基础模型提取场景的潜在表征，然后在这个潜在空间中预测未来表征，最后将预测的、包含空间语义先验的未来特征作为规划模块的输入，辅助生成多模态轨迹。
+
+第一代方法的核心价值在于\textbf{证明了“无需显式重建像素也能进行有效规划”}。World4Drive 通过自监督对齐，实现了无需感知标注的端到端规划。在 nuScenes 上，它相对无需感知标注的 LAW，把平均 L2 从 0.61 米降到 0.50 米，降幅 18.0\%，平均碰撞率从 0.30\% 降到 0.16\%，降幅 46.7\%\cite{zheng2025world4drive}。nuScenes 按记录回放周围车辆，周围车辆沿日志中的轨迹行驶，因此这些数字属于开环协议。LAW 则进一步强调了“预测未来潜在特征”与“利用自车动作条件化”的通用性\cite{li2024law}。
+
+然而，第一代的固有局限正是 11.6.1 节所述：预测特征通常与规划目标存在\textbf{优化目标错位}。预测网络优化的目标是让预测的潜在特征尽可能接近真实的未来特征（即最小化特征距离），而规划网络需要的是能够区分“安全轨迹”与“危险轨迹”的关键信息。这两个目标并不总是重合。
+
+
+\subsection{规划形塑表征：PlanWAM 的“主动塑造”}
+
+\subsubsection{核心机制：用规划目标塑造未来表征}
+
+PlanWAM 的出发点极其直接：既然第一代的表征是为“预测”优化的，那我们能不能让表征\textbf{直接被“规划”任务塑造}？它的核心设计是引入一个\textbf{特权未来后验分支}（Privileged Future Posterior Branch）。
+
+在训练阶段，该分支能够“看见”真实的未来帧。但它并不被训练去简单地重建这些帧，而是被\textbf{轨迹规划目标}直接驱动：通过将规划任务的损失函数施加于该分支产生的未来潜在表征上，迫使这个表征保留“对规划最有用”的信息，从而得到\textbf{规划形塑的未来表征}（Planning-Shaped Future Latent Representation）\cite{xu2026planwam}。
+
+\subsubsection{训练机制：从“事后”到“事前”的蒸馏}
+
+由于推理时无法看到真实未来，PlanWAM 进一步设计了\textbf{事后到事前蒸馏}（Hindsight-to-Foresight Distillation）：训练一个仅依赖历史信息的先验分支，去预测那个已经被规划目标“塑造好”的未来表征。最终，这个被预测出的、规划形塑的表征，将直接作为规划上下文，引导轨迹的生成与选择。
+
+PlanWAM 在 NAVSIM-v1/v2 上达到 93.8 PDMS / 90.9 EPDMS，并在闭环 HUGSIM 零样本取得 38.7 HD-Score。PDMS 和 EPDMS 是 NAVSIM 的综合驾驶分，HD-Score 是 HUGSIM 的闭环驾驶得分，三者都已在第 11.5 节说明。上述分数来自 NAVSIM 伪仿真评测和 HUGSIM 闭环零样本评测\cite{xu2026planwam}。其机制流程如图~\ref{fig:planwam-mechanism} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    post/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+                 fill=second!15, text width=2.2cm, minimum height=0.9cm,
+                 align=center, font=\scriptsize},
+    prio/.style={rectangle, rounded corners=4pt, draw=third!80!black, thick,
+                 fill=third!12, text width=2.2cm, minimum height=0.9cm,
+                 align=center, font=\scriptsize},
+    loss/.style={rectangle, rounded corners=4pt, draw=red!70, thick,
+                 fill=red!8, text width=2.2cm, minimum height=0.9cm,
+                 align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth},
+    dist/.style={->, thick, red!60, dashed, >=Stealth},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[font=\small\bfseries, text=second!80!black] at (0, 3.2) {训练阶段};
+    \node[post] (gt) at (0, 2.2) {真实未来帧};
+    \node[post] (post) at (3.5, 2.2) {特权后验分支};
+    \node[post] (shape) at (7.0, 2.2) {规划形塑表征};
+    \node[loss] (loss) at (10.5, 2.2) {规划损失};
+    
+    \draw[arr] (gt) -- (post);
+    \draw[arr] (post) -- (shape);
+    \draw[arr] (shape) -- (loss);
+    
+    \node[font=\small\bfseries, text=third!80!black] at (0, 0.2) {推理阶段};
+    \node[box] (hist) at (0, -0.8) {历史观测};
+    \node[prio] (prio) at (3.5, -0.8) {先验分支};
+    \node[prio] (pred) at (7.0, -0.8) {预测形塑表征};
+    \node[box] (plan) at (10.5, -0.8) {规划器};
+    
+    \draw[arr] (hist) -- (prio);
+    \draw[arr] (prio) -- (pred);
+    \draw[arr] (pred) -- (plan);
+    
+    \draw[dist] (shape.south) -- (prio.north) 
+        node[midway, right=0.1cm, lbl, text=red!60] {事后到事前蒸馏};
+  \end{tikzpicture}}
+  \caption{PlanWAM 的训练与推理机制。训练阶段用规划损失主动塑造特权后验的未来表征，再通过蒸馏将这一表征能力迁移到仅依赖历史的先验分支，推理时直接预测该规划形塑表征进行规划。}
+  \label{fig:planwam-mechanism}
+\end{figure}
+
+
+\subsection{条件化耦合：ForeDrive 与 DriveFuture 的“非对称”与“显式条件”}
+
+除了 PlanWAM 的“主动塑造”，另两条重要路线是通过\textbf{条件化耦合}来确保未来表征与决策对齐。它们的共同特点是：未来表征仍然主要依据预测目标学习，但被\textbf{直接注入规划器的生成过程}，使规划器\textbf{在推理时以未来表征为条件}。区别在于耦合的机制不同。
+
+\subsubsection{ForeDrive：非对称耦合与多尺度未来上下文}
+
+ForeDrive 首先指出了第一代方法的另一问题：现有规划器（如 DiT）纯粹依赖当前观测生成轨迹，而预测出的未来表征通常只用于预训练，或者作为候选打分的特征，而不是轨迹生成的直接条件\cite{wang2026foredrive}。
+
+ForeDrive 的解法是\textbf{非对称耦合}（Asymmetric Coupling）。它使用一个 JEPA 风格的潜在世界模型来学习\textbf{规划相关的潜在表征}，但耦合到 DiT 规划器的方式是“有向”的：
+\begin{itemize}
+  \item \textbf{规划器到世界模型（有梯度）}：规划任务的梯度会更新共享的在线视觉编码器，使编码器更倾向于提取对规划有用的信息；
+  \item \textbf{世界模型到规划器（无梯度）}：潜在预测器仅通过预测损失进行优化，梯度不回传，从而防止规划任务“污染”预测器的学习目标。
+\end{itemize}
+
+在将未来表征注入 DiT 规划器时，ForeDrive 设计了三个精巧的组件：\textbf{门控视觉融合}用于按预测时域的重要性调节未来信息的比重；\textbf{未来状态注入}提供未来自车运动的互补条件；\textbf{轨迹自适应偏置}（TAB）则将多个预测时域的潜在未来作为指导，但不会覆盖当前观测的证据。仅用当前前视图像和纯模仿学习，ForeDrive 在 NAVSIM v1 上达到 89.9 PDMS、NAVSIM v2 上 90.0 单阶段 EPDMS\cite{wang2026foredrive}。
+
+\subsubsection{DriveFuture：显式条件化与“未来感知”的规划}
+
+DriveFuture 与 ForeDrive 的问题诊断高度一致，但采用了更直接的\textbf{显式条件化}。它认为，现有潜在世界模型把未来潜在状态仅当作“预测目标”或“辅助信号”，这使得当前特征和未来特征在潜空间中相互纠缠，无法为规划提供清晰的未来指导\cite{hong2026drivefuture}。
+
+DriveFuture 的解法是：在训练时，先由当前潜在状态和自车动作预测未来潜在世界状态，再通过交叉注意力用真实的未来潜在状态对其进行精炼；这个得到的\textbf{未来感知潜在}（Future-Aware Latent），被直接作为条件输入扩散轨迹规划器。在推理时，条件化的输入就从真实未来，替换为模型自己预测的未来。这一设计的核心判断被作者概括为：“潜在世界建模的关键不仅在于模拟未来状态，更在于\textbf{让当前决策条件化在未来状态上}”\cite{hong2026drivefuture}。该设计在 NAVSIM-v2 navhard 上取得 55.5 EPDMS，并在截至 2026 年 4 月的 navhard 排行榜上位列第一\cite{hong2026drivefuture}。
+
+ForeDrive 与 DriveFuture 的结构对比如图~\ref{fig:fordrive-drivefuture} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    diT/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+                fill=second!15, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth, rounded corners=4pt},
+    grad/.style={->, thick, red!60, dashed, >=Stealth, rounded corners=4pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[font=\small\bfseries, text=structurecolor] at (3.2, 3.5) {(a) ForeDrive：非对称耦合};
+    \node[box] (obs1) at (0, 2.0) {当前观测};
+    \node[box] (enc1) at (3.2, 2.0) {共享编码器};
+    \node[box] (wm1) at (3.2, 0.0) {潜在世界模型};
+    \node[diT] (dit1) at (6.8, 0.0) {DiT 规划器};
+    \draw[arr] (obs1.east) -- (enc1.west);
+    \draw[arr] (enc1.south) -- (wm1.north);
+    \draw[arr] (enc1.east) -| (dit1.north);
+    \draw[arr, second!80!black, thick] (wm1.east) -- 
+        node[midway, above=0.05cm, lbl, text=second!80!black] {未来表征} (dit1.west);
+    \draw[grad] (dit1.north) -- (6.8, 2.8) -- 
+        node[above, lbl, text=red!60] {规划梯度更新} (3.2, 2.8) -- (enc1.north);
+
+    \draw[gray!40, thick, dashed] (8.5, 3.8) -- (8.5, -1.2);
+
+    \node[font=\small\bfseries, text=second!80!black] at (12.0, 3.5) {(b) DriveFuture：显式条件化};
+    \node[box] (obs2) at (10.0, 2.0) {当前观测};
+    \node[box] (wm2) at (13.4, 2.0) {未来感知潜态};
+    \node[diT] (dit2) at (13.4, 0.0) {DiT 规划器};
+    \draw[arr] (obs2.east) -- (wm2.west);
+    \draw[arr] (obs2.south) |- (dit2.west);
+    \draw[arr, second!80!black, thick] (wm2.south) -- 
+        node[right, lbl, text=second!80!black] {显式条件} (dit2.north);
+  \end{tikzpicture}}
+  \caption{ForeDrive 与 DriveFuture 的耦合机制对比。(a) ForeDrive 采用非对称耦合：规划梯度更新共享编码器，但潜在预测器的梯度被截断，未来表征以“无梯度”方式指导 DiT 规划器；(b) DriveFuture 采用显式条件化：将未来感知潜态直接作为扩散规划器的输入条件。}
+  \label{fig:fordrive-drivefuture}
+\end{figure}
+
+
+\subsection{动作特定决策信息性：DA-WAM 的“个体化”未来}
+
+前面三者的共同假设是：可以学习到一个通用的、对未来决策有用的表征或条件。但 DA-WAM 提出了一个更细粒度的问题：\textbf{即便未来表征被用来指导规划，如果所有候选轨迹都共享同一个预测出的“未来状态”，这种指导还能区分不同动作的后果吗？}\cite{zhong2026dawam}
+
+DA-WAM 指出，现有方法要么将未来表征学习与规划优化解耦，要么\textbf{在多个轨迹候选之间共享预测状态}，这稀释了“特定动作导致的特定后果”的关键信息，使得未来预测无法直接决定哪一条轨迹被选中\cite{zhong2026dawam}。为了让未来预测真正成为决策信息性的（Decision-Informative），DA-WAM 做出了两个关键设计：
+\begin{itemize}
+  \item \textbf{动作条件化的独立未来}：对每一个候选轨迹，使用一个动作条件预测器，为其生成一个\textbf{专属的未来潜在状态}，而不是所有候选共用同一个预测；
+  \item \textbf{单目标统一优化}：在统一的决策目标下，联合优化预测表征学习、动作条件建模和轨迹打分；通过在线编码器和稳定的动量目标，在整个规划器优化过程中维持预测监督，使未来表征与驾驶任务\textbf{共同演化}。
+\end{itemize}
+
+对于专家匹配的轨迹，其预测的未来潜态由观测到的真实未来表征进行监督；而在规划边界附近，安全关键的困难负样本（Hard Negatives）会提供额外的监督信号。这一设计在 NAVSIM-v1 和 NAVSIM-v2 上均取得了最先进的性能。其核心机制如图~\ref{fig:dawam-architecture} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.0cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    pred/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+                 fill=second!15, text width=2.0cm, minimum height=0.8cm,
+                 align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth, rounded corners=4pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[box, draw=red!70, fill=red!8, text width=2.2cm, minimum height=1.0cm] (cond) at (0, 0) {动作条件\\预测器};
+    \node[box] (traj) at (-7.0, 0) {多模态\\轨迹生成};
+    \node[box] (t1) at (-3.5, 2.0) {候选轨迹 1};
+    \node[box] (t2) at (-3.5, 0) {候选轨迹 2};
+    \node[box] (t3) at (-3.5, -2.0) {候选轨迹 3};
+    \draw[arr] (traj.east) -- (-5.5, 0) |- (t1.west);
+    \draw[arr] (traj.east) -- (t2.west);
+    \draw[arr] (traj.east) -- (-5.5, 0) |- (t3.west);
+    \draw[arr] (t1.east) -- (-2.0, 2.0) |- (cond.north west);
+    \draw[arr] (t2.east) -- (cond.west);
+    \draw[arr] (t3.east) -- (-2.0, -2.0) |- (cond.south west);
+    \node[pred] (f1) at (3.5, 2.0) {未来潜态 1};
+    \node[pred] (f2) at (3.5, 0) {未来潜态 2};
+    \node[pred] (f3) at (3.5, -2.0) {未来潜态 3};
+    \node[box, fill=third!15, text width=2.2cm, minimum height=1.0cm] (eval) at (7.0, 0) {分解评分器};
+    \draw[arr] (cond.north east) -| (2.0, 2.0) -- (f1.west);
+    \draw[arr] (cond.east) -- (f2.west);
+    \draw[arr] (cond.south east) -| (2.0, -2.0) -- (f3.west);
+    \draw[arr] (f1.east) -- (5.5, 2.0) |- (eval.north west);
+    \draw[arr] (f2.east) -- (eval.west);
+    \draw[arr] (f3.east) -- (5.5, -2.0) |- (eval.south west);
+    \node[lbl, text=red!70, below=0.1cm of cond] {专属预测};
+    \node[lbl, text=second!80!black, above=0.1cm of f1] {动作特定决策信息性};
+  \end{tikzpicture}}
+  \caption{DA-WAM 的动作特定决策信息性机制。与所有候选共享单一未来预测不同，DA-WAM 通过动作条件预测器为每个候选轨迹生成独立的未来潜态，再交由分解评分器评估，从而保留“特定动作导致特定后果”的关键差异。}
+  \label{fig:dawam-architecture}
+\end{figure}
+
+
+\subsection{推理时极简与全面推理：ReDrive 与 EponaV2}
+
+2026 年下半年的另两条支线从不同角度完善了决策对齐的图景，如图~\ref{fig:redrive-eponav2} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth},
+    bus/.style={thick, black!60},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[font=\small\bfseries, text=structurecolor] at (1.5, 4.55) {(a) ReDrive：训练内化};
+    \draw[dashed, thick, structurecolor!80, rounded corners=6pt, fill=structurecolor!5] 
+      (-0.3, 3.95) rectangle (3.3, 0.55);
+    \node[lbl, text=structurecolor] at (1.5, 3.95) {训练阶段};
+    \node[box, fill=white] (vid) at (1.5, 3.15) {视频预训练};
+    \node[box, fill=white] (wm) at (1.5, 1.95) {世界建模+规划};
+    \node[box, fill=white] (adapt) at (1.5, 0.75) {规划器适配};
+    \draw[arr] (vid) -- (wm);
+    \draw[arr] (wm) -- (adapt);
+    \node[box] (obs) at (1.5, -0.75) {图像输入};
+    \node[box] (plan) at (1.5, -1.95) {简单规划器};
+    \draw[arr] (obs) -- (plan);
+    \draw[arr, dashed, thick, structurecolor] (adapt.south) -- (obs.north);
+    \node[lbl, text=structurecolor] at (1.5, 0.05) {推理阶段（极简）};
+
+    \draw[gray!40, thick, dashed] (5.15, 4.75) -- (5.15, -2.55);
+
+    \node[font=\small\bfseries, text=second!80!black] at (11.15, 4.55) {(b) EponaV2：全面推理};
+    \node[box] (hist) at (6.85, 1.55) {历史观测};
+    \node[box, fill=third!12] (rgb) at (11.15, 3.25) {未来 RGB};
+    \node[box, fill=third!12] (depth) at (11.15, 1.55) {未来深度};
+    \node[box, fill=third!12] (seg) at (11.15, -0.15) {未来语义};
+    \node[box, fill=second!15, text width=2.4cm] (plan2) at (15.55, 1.55) {轨迹规划};
+
+    \coordinate (fork) at (8.85, 1.55);
+    \draw[bus] (hist.east) -- (fork);
+    \draw[bus] (8.85, -0.15) -- (8.85, 3.25);
+    \draw[arr] (8.85, 3.25) -- (rgb.west);
+    \draw[arr] (8.85, 1.55) -- (depth.west);
+    \draw[arr] (8.85, -0.15) -- (seg.west);
+
+    \coordinate (join) at (13.55, 1.55);
+    \draw[bus] (13.55, -0.15) -- (13.55, 3.25);
+    \draw[bus] (rgb.east) -- (13.55, 3.25);
+    \draw[bus] (depth.east) -- (join);
+    \draw[bus] (seg.east) -- (13.55, -0.15);
+    \draw[arr] (join) -- (plan2.west);
+
+    \node[lbl, text=third!80!black] at (11.15, -1.05) {多模态未来预测};
+  \end{tikzpicture}}
+  \caption{ReDrive 与 EponaV2 的架构差异。(a) ReDrive 将世界模型的规划信息完全内化到视觉表征中，推理时只需“图像输入 + 简单规划器”；(b) EponaV2 在推理时同时预测未来 RGB、深度与语义，通过丰富的多模态未来推理提升规划精度。}
+  \label{fig:redrive-eponav2}
+\end{figure}
+
+\subsubsection{ReDrive：训练时重塑，推理时极简}
+
+ReDrive 提出了一个极具工程洞察的问题：现有的“世界模型辅助规划”方案，要么引入了复杂的推理时辅助模块（如需要在推理时查询未来预测），要么需要庞大的感知-规划流水线，限制了实用性\cite{zhu2026redrive}。
+
+ReDrive 的判断是：\textbf{结合足够强的通用视觉表征与“表征世界建模”本身，就足以支撑高效的端到端规划，无需在推理时进行复杂的辅助计算}。它采用了一个三阶段的训练流水线：
+\begin{itemize}
+  \item \textbf{驾驶视频预训练}：从大规模无标注驾驶视频中学习通用的视觉表征；
+  \item \textbf{联合世界建模与规划训练}：在这一阶段，通过未来表征预测来“重塑”规划导向的视觉特征，使特征本身内化规划所需的信息；
+  \item \textbf{规划器适配}：仅使用重塑后的特征训练最终的高性能规划器。
+\end{itemize}
+
+这个设计的核心在于：世界建模对规划的帮助，在\textbf{训练时}就已经“内化”到了视觉表征中。到了推理时，系统只需要一个简单的“编码器-规划器”流水线，不需要世界模型，也不需要未来预测\cite{zhu2026redrive}。在 NAVSIM 上，ReDrive 达到了 91.0 PDMS（v1）和 90.8 EPDMS（v2）\cite{zhu2026redrive}。这是“重训练、轻推理”思路在端到端世界模型上的重要验证。
+
+\subsubsection{EponaV2：从“图像预测”到“全面未来推理”}
+
+如果说 DriveFuture 和 PlanWAM 聚焦于“如何让表征对决策有用”，EponaV2 则从\textbf{预测的丰富度}入手。EponaV2 指出，现有“无感知”驾驶世界模型的世界推理能力，完全建立在预测下一帧 RGB 图像上。由于缺乏足够监督，模型难以深入理解场景，导致轨迹规划效果不佳\cite{xu2026eponav2}。
+
+EponaV2 的解法是让模型预测\textbf{更全面的未来表征}：不仅预测未来图像，还同时预测未来的 \textbf{深度图}与\textbf{语义图}。这受到人类驾驶员如何预判 3D 几何与语义的启发。这些额外的 3D 和语义模态，使得模型能够深刻理解周围环境，从而显著增强真实世界推理能力，最终提升轨迹规划。在训练上，EponaV2 还引入了受 LLM 训练的启发而设计的\textbf{流匹配分组相对策略优化}（Flow Matching Group Relative Policy Optimization）机制，以进一步提升规划精度\cite{xu2026eponav2}。在 NAVSIM v1 的 navtest 上，EponaV2 达到 90.4 PDMS，比无感知基线 DriveLaW 的 89.1 高 1.3。在 NAVSIM v2 的 navhard 上达到 36.1 EPDMS，比 DriveLaW 的 30.6 高 5.5；在 NAVSIM v2 的 navtest 上达到 88.9 EPDMS，比 DriveLaW 的 88.6 高 0.3。这些结果是无感知模型中的最好成绩\cite{xu2026eponav2}。
+
+
+\subsection{第二代端到端世界模型的共同启示}
+
+将 PlanWAM、ForeDrive、DriveFuture、DA-WAM、ReDrive 与 EponaV2 并置，可以清晰地看到 2026 年“决策对齐端到端世界模型”的演进主线：
+
+\begin{enumerate}
+  \item \textbf{表征从“被动拟合”走向“主动塑造”}：PlanWAM 用规划目标直接塑造未来表征，ReDrive 则通过联合训练将规划信息内化到视觉特征中；
+  \item \textbf{耦合从“辅助信号”走向“条件与约束”}：ForeDrive 通过非对称耦合将未来表征作为 DiT 规划器的条件，DriveFuture 则将未来感知潜态直接条件化；
+  \item \textbf{粒度从“共享状态”走向“动作特定”}：DA-WAM 的关键贡献在于明确了“决策信息性”的标准：未来预测必须能够区分不同动作的后果；
+  \item \textbf{推理从“复杂级联”走向“极简高效”}：ReDrive 证明了世界模型的价值完全可以内化到训练中，推理时无需复杂模块。
+\end{enumerate}
+
+这些工作共同构成了一条清晰的演进逻辑：端到端世界模型的价值，不再取决于“能多准确地画出未来”，而取决于“\textbf{未来表征在多大程度上直接决定了当前的决策}”。第~11.7 节将介绍的 WAIM（世界-动作交互模型）则进一步将这一思想推向“预测与动作的递归交互”。
+
+
+\section{自动驾驶 WAM/WAIM：DAWN 与可诊断的世界-动作交互}
+
+第~11.6 节梳理了决策对齐端到端世界模型的演进主线，其核心判断是：未来表征的价值不在于“画得准”，而在于“直接决定当前决策”。这一判断把第10章的 WAM 推进到驾驶决策。WAM 将未来状态预测与动作生成统一在同一个生成框架中。第~11.6 节讨论的 ForeDrive、DriveFuture 已经展示了决策对齐的收益，但它们大多仍把世界预测和动作生成分成先后或条件耦合的步骤。
+
+2026 年 5 月，COWARobot、上海交通大学和河海大学发布的 DAWN 正式提出了 \textbf{World-Action Interactive Model（WAIM）}，对这一局限做出了结构性回应：\textbf{合理的场景演化取决于所考虑的机动动作，而良好的机动动作取决于场景可能如何演化}。二者不是先后关系，而是\textbf{互为条件、递归细化}的关系\cite{lu2026dawn}。DAWN 之后，SimVTA、FFDC-WAM、ReWAM 等工作从监督信号、执行策略和博弈交互三个角度进一步丰富了 WAIM 的工程与理论图景。
+
+本节沿“范式提出—核心架构—诊断延伸—边界与开放问题”展开。第~11.7.1 节讲清 WAIM 与 WAM 的本质区别。第~11.7.2 节剖析 DAWN 的递归细化架构。第~11.7.3 节介绍 DAWN 之后的三个关键延伸：SimVTA 解决监督信号来源，FFDC-WAM 解决“何时相信想象”，ReWAM 将交互从自车扩展到其他智能体。第~11.7.4 节讨论 WAIM 的边界与开放问题。
+
+
+\subsection{从 WAM 到 WAIM：核心概念与本质区别}
+
+\subsubsection{WAM 的两种形态及其共同局限}
+
+第~11.6 节讨论的端到端世界模型，在 WAM 的框架下可以重新组织为两种形态。第一种是\textbf{级联式}（Cascaded）：世界模型先生成未来预测，规划器再以该预测为条件生成动作。DriveFuture 和 PlanWAM 属于这一类：未来表征是动作生成的前置条件，但\textbf{动作不能反向改变已经生成的预测}。ForeDrive 让未来表征以条件方式进入规划器，但动作并不回写并修正已经生成的预测。第二种是\textbf{联合预测}：未来和动作一起产生。第 10.5.3 节写过，扩散联合里视频和动作通过共享注意力层互相引导去噪。WAIM 再往前一步：推理时把更新后的动作假设反馈回去，递归修正世界预测。
+
+在真实的交互场景中（无保护左转、拥挤路段汇入），合理的动作高度依赖于对其他智能体反应的准确预测，而其他智能体的反应又取决于自车的动作。单向或并行结构无法捕捉这种\textbf{互惠性}（reciprocity）。
+
+\subsubsection{WAIM 的核心定义}
+
+\begin{definition}[World-Action Interactive Model] \label{def:waim}
+World-Action Interactive Model（WAIM）在推理过程中\textbf{递归地}联合细化世界预测与动作假设。具体而言：预测的世界假设约束动作去噪，而去噪后的动作假设被反馈以更新世界预测，二者在若干轮迭代中相互校正，直到收敛\cite{lu2026dawn}。
+\end{definition}
+
+这一递归结构带来的关键收益是\textbf{可校正性}：如果第一轮的世界预测因为动作假设的偏差而不准确，后续轮次可以通过更新后的动作假设来修正预测；反之亦然。这使得 WAIM 在交互密集的场景中比单向 WAM 更具鲁棒性。WAIM 与 WAM 的概念对比见图~\ref{fig:wam-vs-waim}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.0cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    wm/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+               fill=second!15, text width=2.0cm, minimum height=0.8cm,
+               align=center, font=\scriptsize},
+    act/.style={rectangle, rounded corners=4pt, draw=third!80!black, thick,
+                fill=third!12, text width=2.0cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth},
+    biarr/.style={<->, thick, red!60, >=Stealth},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[font=\small\bfseries, text=structurecolor] at (1.75, 3.4) {(a) 级联式 WAM};
+    \node[wm] (wm1) at (0, 1.8) {世界预测};
+    \node[act] (act1) at (3.5, 1.8) {动作生成};
+    \draw[arr] (wm1.east) -- node[above, lbl] {单向条件} (act1.west);
+    \node[lbl, text=gray!80] at (1.75, 0.7) {动作不能反向修正预测};
+
+    \draw[gray!40, thick, dashed] (5.2, 3.7) -- (5.2, 0.1);
+
+    \node[font=\small\bfseries, text=red!70] at (8.7, 3.4) {(b) WAIM：递归交互};
+    \node[wm] (wm2) at (6.5, 1.8) {世界预测};
+    \node[act] (act2) at (10.5, 1.8) {动作去噪};
+    \draw[biarr] (wm2.east) -- node[above, lbl, text=red!60] {相互约束} (act2.west);
+    \draw[biarr, red!60] (act2.south) to[out=270, in=270] (wm2.south);
+    \node[lbl, text=red!60] at (8.5, 0.7) {递归细化 \(T\) 轮（相互反馈）};
+
+    \draw[gray!40, thick, dashed] (12.2, 3.7) -- (12.2, 0.1);
+
+    \node[font=\small\bfseries, text=third!80!black] at (15.1, 3.4) {(c) 并联式 WAM};
+    \node[box, minimum height=0.55cm, text width=2.2cm] (bb3) at (15.1, 2.65) {共享骨干};
+    \node[wm] (wm3) at (13.7, 1.45) {世界预测};
+    \node[act] (act3) at (16.5, 1.45) {动作生成};
+    \draw[arr] (bb3.south) -- ++(0, -0.2) -| (wm3.north);
+    \draw[arr] (bb3.south) -- ++(0, -0.2) -| (act3.north);
+    \node[lbl, text=gray!80] at (15.1, 0.7) {去噪中互相引导};
+  \end{tikzpicture}}
+  \caption{WAM 的两种形态与 WAIM 的核心区别。(a) 级联式 WAM 是单向的“预测 \(\to\) 动作”；(c) 并联式 WAM 在去噪中互相引导，但不做递归回写；(b) WAIM 通过双向箭头和递归循环，使世界预测与动作去噪在推理过程中相互校正。}
+  \label{fig:wam-vs-waim}
+\end{figure}
+
+
+\subsection{DAWN：WAIM 的参考实现与递归细化机制}
+
+\subsubsection{紧凑语义潜空间与双组件耦合}
+
+DAWN 是 WAIM 在自动驾驶中的第一个完整实例化，其设计目标是\textbf{在不进行像素空间完整渲染的前提下，支持复杂交互场景中的长时程轨迹生成}。DAWN 的整体架构如图~\ref{fig:dawn-architecture} 所示，它由三个层次构成：
+
+\textbf{第一，紧凑语义潜空间}。DAWN 不工作在像素空间，也不工作在原始图像特征空间，而是工作在由 \textbf{V-JEPA 2} 编码器提供的紧凑语义潜空间。这一选择的核心判断是：交互决策所需的信息（其他车辆的位置、速度、意图）在语义潜空间中已经被充分编码，而像素级的纹理和光影对决策贡献极小。在这一潜空间中运行的递归细化，计算成本远低于在像素空间中展开未来\cite{lu2026dawn}。
+
+\textbf{第二，世界预测器（World Predictor）}。世界预测器是一个因果 Transformer，接收 V-JEPA 潜世界 token 的历史，输出下一时刻的世界 token 假设。它负责回答“\textbf{如果场景按当前趋势演化，接下来会发生什么}”\cite{lu2026dawn}。
+
+\textbf{第三，世界条件动作去噪器（World-Conditioned Action Denoiser）}。动作去噪器是一个 DiT（Diffusion Transformer），以世界预测器输出的世界 token 为条件，对动作假设进行去噪。它负责回答“\textbf{在这样的世界预期下，应该采取什么动作}”\cite{lu2026dawn}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=1.2cm,
+                align=center, font=\footnotesize},
+    vjepa/.style={box, fill=structurecolor!15, text width=2.8cm},
+    wm/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+               fill=second!15, text width=2.8cm, minimum height=1.4cm,
+               align=center, font=\footnotesize},
+    act/.style={rectangle, rounded corners=4pt, draw=third!80!black, thick,
+                fill=third!12, text width=3.0cm, minimum height=1.4cm,
+                align=center, font=\footnotesize},
+    outbox/.style={box, fill=third!18, text width=2.0cm},
+    arr/.style={->, thick, black!60, >=Stealth},
+    recur/.style={->, thick, red!70, dashed, >=Stealth, rounded corners=6pt},
+    lbl/.style={font=\scriptsize, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[box, text width=1.6cm] (img) at (0, 0) {多视角\\图像};
+    \node[vjepa, text width=2.3cm] (vjepa) at (2.8, 0) {V-JEPA 2\\紧凑语义潜空间\\\(z_t\)};
+    \node[wm, text width=2.4cm] (world) at (6.05, 0) {世界预测器\\（因果 Transformer）};
+    \node[act, text width=2.5cm] (denoiser) at (11.15, 0) {世界条件动作去噪器\\（DiT）};
+    \node[outbox, text width=1.6cm] (out) at (14.45, 0) {动作假设\\\(\hat{a}_t\)};
+
+    \draw[arr] (img) -- (vjepa);
+    \draw[arr] (vjepa) -- (world);
+    \draw[arr] (world) -- (denoiser);
+    \node[lbl, anchor=south] at (8.6, 0.28) {世界假设};
+    \draw[arr] (denoiser) -- (out);
+    \draw[recur] (denoiser.south) -- (11.15, -1.9) -- 
+      node[below, lbl, text=red!70] {动作假设反馈更新世界预测} (6.05, -1.9) -- (world.south);
+    \node[font=\small\bfseries, text=red!70] at (8.6, -2.75) {递归细化 \(T\) 轮（DAWN 中 \(T=4\)）};
+  \end{tikzpicture}}
+  \caption{DAWN 的三层架构。① V-JEPA 2 将多视角图像编码为紧凑语义潜态；② 世界预测器（因果 Transformer）基于世界 token 历史输出下一时刻的世界假设；③ 世界条件动作去噪器（DiT）以世界假设为条件对动作进行去噪。底部红色虚线表示递归反馈：动作假设被回传给世界预测器，修正下一轮预测，形成 WAIM 的递归细化循环。}
+  \label{fig:dawn-architecture}
+\end{figure}
+
+\subsubsection{递归细化：DAWN 与级联 WAM 的分水岭}
+
+DAWN 与级联 WAM 的根本区别不在于组件本身，而在于\textbf{组件之间的信息流是单向还是双向}。在 DAWN 的推理过程中，世界预测和动作去噪不是一次性的先后调用，而是在一个\textbf{短时程循环}中交替进行。设递归轮次为 \(k\)，世界潜态为 \(\hat{s}_{t+1}^{(k)}\)，动作假设为 \(\hat{a}_t^{(k)}\)，DAWN 的递归过程可以形式化为：
+\begin{equation}
+   \left( \hat{s}_{t+1}^{(k)}, \hat{a}_t^{(k)} \right) = \text{Refine}\left( \hat{s}_{t+1}^{(k-1)}, \hat{a}_t^{(k-1)}; z_t \right),
+\end{equation}
+其中 \(z_t\) 为 V-JEPA 语义潜态，\(k \in \{1, \dots, T\}\)。实验表明，四轮交互（\(T=4\)）已经足以在复杂交互场景中产生显著优于单向 WAM 的规划性能\cite{lu2026dawn}。推理时使用 \textbf{5 DPM-Solver++ steps}。这一设计的关键收益是：\textbf{世界预测不再是一个“一次定稿”的固定条件，而是一个可以被动作假设持续修正的“活假设”}。
+
+递归循环的结构如图~\ref{fig:dawn-recursive-loop} 所示。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    wm/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+               fill=second!15, text width=2.2cm, minimum height=0.9cm,
+               align=center, font=\scriptsize},
+    act/.style={rectangle, rounded corners=4pt, draw=third!80!black, thick,
+                fill=third!12, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth},
+    recur/.style={->, thick, red!60, dashed, >=Stealth, rounded corners=4pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[box] (z0) at (0, 0) {V-JEPA 潜态 \(z_t\)};
+    \node[wm] (wm) at (4.3, 0) {世界预测器\\（因果 Transformer）};
+    \node[act] (act) at (10.1, 0) {动作去噪器\\（DiT）};
+    \node[box, fill=second!18] (out) at (14.2, 0) {动作假设 \(\hat{a}_t\)};
+    \draw[arr] (z0) -- (wm);
+    \draw[arr] (wm) -- (act);
+    \node[lbl, anchor=south] at (7.2, 0.22) {世界假设};
+    \draw[arr] (act) -- (out);
+    \draw[recur] (act.south) -- (10.1, -1.85) -- node[below, lbl, text=red!60] {动作假设反馈更新世界预测} (4.3, -1.85) -- (wm.south);
+    \node[lbl, text=red!60] at (7.2, -2.7) {重复 \(T\) 轮（DAWN 中 \(T=4\)，5 DPM-Solver++ steps）};
+  \end{tikzpicture}}
+  \caption{DAWN 的递归细化循环。世界预测器生成世界假设，动作去噪器以世界假设为条件更新动作假设，动作假设再反馈给世界预测器修正下一轮预测。这一循环在推理过程中重复 \(T\) 轮，使世界预测和动作生成相互校正。}
+  \label{fig:dawn-recursive-loop}
+\end{figure}
+
+\subsubsection{DAWN 的边界}
+
+DAWN 的递归细化带来了可校正性，但也引入了两个明确的边界。第一，\textbf{递归轮数 \(T\) 的选择是一个计算-收益权衡}：轮数太少，交互不充分；轮数太多，推理延迟增加而收益递减。DAWN 采用 \(T=4\) 的经验值，但这一超参数是否在不同场景类型（高速公路 vs. 城区路口）下都最优，尚无系统答案。第二，\textbf{递归的收敛性缺乏理论保证}：世界预测和动作假设的交替更新是否一定收敛到一个一致的状态，取决于预测器和去噪器的性质。如果二者在某一轮中产生相互矛盾的假设（预测认为场景安全，动作却倾向于危险机动），递归可能振荡而非收敛。
+
+
+\subsection{从 DAWN 到可诊断的 WAIM：三个关键延伸}
+
+DAWN 回答了“WAIM 是什么”。但一个完整的范式还需要回答后续问题：\textbf{递归细化的监督信号从哪来}（SimVTA）、\textbf{递归产生的动作假设何时可信}（FFDC-WAM）、以及\textbf{交互是否应扩展到其他智能体}（ReWAM）。
+
+\subsubsection{SimVTA：仿真接地的监督信号}
+
+DAWN 的递归细化在推理时运行良好，但训练时的监督信号存在一个结构性缺口：\textbf{驾驶日志只对记录轨迹提供未来视频}。当递归循环探索替代动作假设时，这些替代轨迹缺乏对应的视觉监督，导致世界预测器在“未记录的未来”上得不到充分训练\cite{jing2026simvta}。
+
+SimVTA 的解决方案是\textbf{仿真接地后训练}。其流程如图~\ref{fig:simvta-pipeline} 所示：首先，对每个观测采样候选轨迹；然后，用 \textbf{3D 高斯泼溅（3DGS）} 重建真实场景，在 World Engine 中为高奖励候选渲染未来视频，提供\textbf{独立于模型自身预测的、轨迹匹配的视觉监督}；在有限的渲染预算下，优先为高误差的未来提供视频监督；最后，用 \textbf{GRPO} 优化轨迹规划，用 \textbf{flow-matching} 损失在匹配视频上更新共享表征\cite{jing2026simvta}。推理时模型直接预测轨迹，不调用仿真器。
+
+SimVTA 的核心贡献不在于“又用了 3DGS 或 GRPO”，而在于它\textbf{把 WAIM 的“交互”从模型内部扩展到了“模型—仿真器”回路}：递归细化不只在潜空间中进行，也在“候选轨迹—渲染未来—视觉监督—表征更新”这个更大的闭环中进行。在 NAVSIM v1 上，SimVTA 将 WAM 初始化的 PDMS 从 86.2 提升到 91.3；NAVSIM v2 上达到 88.2 EPDMS；HUGSIM 闭环平均 HD-Score 为 38.8\cite{jing2026simvta}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    sim/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+                fill=second!15, text width=2.6cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    opt/.style={rectangle, rounded corners=4pt, draw=third!80!black, thick,
+                fill=third!12, text width=2.6cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth, rounded corners=4pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[box] (obs) at (0, 0) {观测};
+    \node[box] (traj) at (3.5, 0) {候选轨迹\\采样};
+    \node[sim] (render) at (8.0, 1.8) {3DGS + World Engine\\渲染未来视频};
+    \node[opt] (grpo) at (8.0, -1.8) {GRPO 轨迹优化};
+    \node[opt] (flow) at (13.0, 1.8) {Flow-matching\\视频损失};
+    \draw[arr] (obs.east) -- (traj.west);
+    \draw[arr] (traj.east) -- (5.5, 0) |- (render.west);
+    \draw[arr] (traj.east) -- (5.5, 0) |- (grpo.west);
+    \draw[arr] (render.east) -- (flow.west);
+    \node[lbl, text=second!80!black] at (8.0, 2.6) {仿真接地};
+    \node[lbl, text=third!80!black] at (13.0, 0.9) {共享表征更新};
+  \end{tikzpicture}}
+  \caption{SimVTA 的仿真接地后训练流程。候选轨迹经 3DGS + World Engine 渲染未来视频，GRPO 优化轨迹，flow-matching 损失用匹配视频更新共享表征。核心是将 WAIM 的交互从模型内部扩展到“模型—仿真器”回路。}
+  \label{fig:simvta-pipeline}
+\end{figure}
+
+\subsubsection{FFDC-WAM：何时相信递归产生的想象}
+
+WAIM 的递归细化产生了一个动作假设，但\textbf{这个假设在真实执行中是否仍然可靠}？这一执行时检查来自机器人操作任务。FFDC-WAM 将这一问题形式化为 \textbf{未来—现实验证} 问题：机器人应该在 WAM 预测的未来仍然可靠时执行更长的动作块，而在现实偏离想象时更早重新规划\cite{wang2026ffdcwam}。该机制可与驾驶中的重规划对照阅读。
+
+FFDC-WAM 的解法是在 WAM 之上附加一个轻量级的 \textbf{Future Forward Dynamics Causal Attention（FFDC）} 验证器。如图~\ref{fig:ffdcwam} 所示，该验证器联合推理预测的未来动作、预测的视觉动态、真实观测和语言指令，估计剩余动作块是否仍然可信\cite{wang2026ffdcwam}。如果验证通过，机器人就继续执行；如果验证失败（例如现实画面与预测严重不符），则触发提前重新规划。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    verify/.style={rectangle, rounded corners=4pt, draw=red!70, thick,
+                   fill=red!8, text width=2.6cm, minimum height=1.0cm,
+                   align=center, font=\scriptsize},
+    exec/.style={rectangle, rounded corners=4pt, draw=green!50!black, thick,
+                 fill=green!10, text width=2.2cm, minimum height=0.9cm,
+                 align=center, font=\scriptsize},
+    replan/.style={rectangle, rounded corners=4pt, draw=red!50!black, thick,
+                   fill=red!10, text width=2.2cm, minimum height=0.9cm,
+                   align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth},
+    dec/.style={->, thick, green!60!black, >=Stealth},
+    rej/.style={->, thick, red!60, >=Stealth},
+    lbl/.style={font=\scriptsize, align=center}
+  ]
+    \node[verify] (val) at (0, 0) {FFDC 验证器\\（动态因果注意力）};
+    \node[box] (pred) at (-4.2, 1.6) {WAM 预测的\\未来动作与视觉};
+    \node[box] (obs)  at (-4.2, -1.6) {真实观测与\\语言指令};
+    \node[exec]   (exec)   at (4.2, 1.6) {继续执行\\剩余动作块};
+    \node[replan] (replan) at (4.2, -1.6) {提前触发\\重新规划};
+    \draw[arr] (pred.east) to[out=0, in=150] (val.west);
+    \draw[arr] (obs.east)  to[out=0, in=210] (val.west);
+    \draw[dec] (val.east) to[out=30, in=180] (exec.west);
+    \draw[rej] (val.east) to[out=-30, in=180] (replan.west);
+    \node[lbl, text=green!60!black] at (2.2, 1.1) {验证通过（一致）};
+    \node[lbl, text=red!60] at (2.2, -1.1) {验证失败（偏离）};
+  \end{tikzpicture}}
+  \caption{FFDC-WAM 的未来-现实验证机制。验证器联合推理预测的想象与真实观测，决定是继续执行剩余动作块还是提前触发重规划。它将 WAIM 的递归从推理时的内部循环扩展为执行时的外部循环。}
+  \label{fig:ffdcwam}
+\end{figure}
+
+在随机化设置下，FFDC-WAM 相对 Base-Motus 将 WAM 调用减少 69.10\%，完成时间减少 33.88\%，成功率高 2.54 个百分点；Unitree G1D 上六项真机任务相对 Base-Motus-LC16 平均成功率高 9.17 个百分点\cite{wang2026ffdcwam}。上述结果来自 RoboTwin 等机器人操作设定。它把 WAIM 的“递归细化”从\textbf{推理时的内部循环}扩展为\textbf{执行时的外部循环}。递归产生的是一个假设，而假设是否可信需要通过与真实观测的持续比对来验证。
+
+\subsubsection{ReWAM：从“自车-世界”交互到“自车-他车”交互}
+
+DAWN 的递归细化发生在\textbf{自车动作假设与世界预测之间}。但驾驶交互的本质不只是“自车动作改变世界”，而是“\textbf{自车动作改变他车行为，他车行为反过来改变自车的最佳动作}”。ReWAM 将这一互惠性形式化为一个\textbf{博弈论世界动作建模框架}：其他智能体不是世界模型的被动组件，而是\textbf{条件响应者}（conditional responders），其动作与自车动作相互影响\cite{ma2026rewam}。
+
+ReWAM 的机制如图~\ref{fig:rewam} 所示，它采用 Level-\(k\) 推理：第一层（Level-0）推断他车的基本意图；第二层（Level-1）假设他车是理性的，并预测他车对自车动作的反应；更高层则继续这种心理推理。在交互密集场景中相比基线有持续提升；随着推理深度增加，其在最困难的交互组别中的改进尤为显著\cite{ma2026rewam}。ReWAM 的价值在于：它把 WAIM 的“交互”从\textbf{自车与物理世界}的交互，推进到\textbf{自车与其他决策者}的交互。这是自动驾驶场景区别于通用 WAM 的核心特征。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    agent/.style={circle, draw=structurecolor, thick, fill=structurecolor!10, 
+                  minimum size=2.4cm, align=center, font=\footnotesize},
+    other/.style={circle, draw=second!80!black, thick, fill=second!10, 
+                  minimum size=2.4cm, align=center, font=\footnotesize},
+    reason/.style={->, thick, red!60, >=Stealth},
+    phys/.style={<->, thick, gray!60, dashed, >=Stealth},
+    lbl/.style={font=\scriptsize, align=center, text=black!80, fill=white, inner sep=2pt}
+  ]
+    \node[agent] (ego) at (-3, 0) {\textbf{自车}\\ 动作 \(a\)};
+    \node[other] (other) at (3, 0) {\textbf{他车}\\ 动作 \(a'\)};
+    \draw[phys] (ego.east) -- node[above=0.1cm, lbl] {物理状态交互} (other.west);
+    \draw[reason] (ego.north) to[out=70, in=110] 
+        node[above=0.1cm, lbl, text=red!80] {\textbf{Level-\(k\) 互惠推理} \\ 影响他车预期} (other.north);
+    \draw[reason] (other.south) to[out=250, in=290] 
+        node[below=0.1cm, lbl, text=red!80] {\textbf{Level-\(k\) 互惠推理} \\ 改变自车最佳动作} (ego.south);
+  \end{tikzpicture}}
+  \caption{ReWAM 的博弈论互惠推理。自车的动作会改变他车的行为，他车的行为反过来又会改变自车的最佳动作。ReWAM 通过 Level-\(k\) 推理框架对自车与他车之间的这种条件响应进行形式化建模。}
+  \label{fig:rewam}
+\end{figure}
+
+
+\subsection{WAIM 的边界与开放问题}
+
+将 DAWN、SimVTA、FFDC-WAM 和 ReWAM 并置，WAIM 的边界可以概括为三个开放问题。
+
+\textbf{第一，递归轮数与推理效率的权衡。} DAWN 使用 \(T=4\) 的短循环，SimVTA 和 FFDC-WAM 分别从监督和执行角度减轻了递归的负担。但\textbf{递归轮数是否应随场景复杂度自适应变化}，即在简单直行场景中减少轮数、在交互密集场景中增加轮数，仍然是一个未系统探索的问题。
+
+\textbf{第二，递归收敛性与安全性的关系。} 如果世界预测与动作假设在递归中产生矛盾且不收敛，系统可能输出一个内部不一致的动作。目前没有工作显式检测或处理这种不收敛情况。一个可能的方向是：在递归循环中加入\textbf{一致性约束}，当预测与动作假设的差异超过阈值时触发保守策略或人工接管。
+
+\textbf{第三，跨场景与跨本体的泛化。} DAWN、SimVTA 和 ReWAM 都在自动驾驶基准上验证，但它们共享一个隐含假设：递归细化的模式（世界预测如何响应动作假设、动作假设如何响应预测更新）在训练分布内是稳定的。当场景类型发生剧烈变化（从城区到高速公路）或部署到新本体时，这一假设是否成立，尚无答案。
+
+
+\section{前沿挑战与开放问题}
+
+第~11.1 节提出了贯穿全章的三个设计轴：对齐轴、生成—决策耦合轴和评估轴。第~11.2 至 11.7 节沿这三个轴展开，展示了驾驶世界模型从场景生成、鲁棒性、闭环评估、决策对齐到世界-动作交互的演进。本节回到三个轴，把散落在各节中的挑战收敛为四个结构性议题：\textbf{长尾场景覆盖}、\textbf{实时性与计算效率}、\textbf{仿真到真实的差距}、以及\textbf{安全与可解释性}。每一个议题都在 2026 年经历了从“直觉解法”向“结构性范式”的转变。图~\ref{fig:challenges-paradigm-shift} 总结了这四个挑战的范式转变矩阵。随后，各小节将按“问题诊断—技术路线—代表工作—边界”展开。
+
+
+\begin{table}[htbp]
+  \caption{11.8 节四个挑战与三个设计轴的对应关系}
+  \label{tab:challenges-axes}
+  \centering
+  \small
+  \begin{tabular}{p{0.20\textwidth}p{0.22\textwidth}p{0.22\textwidth}p{0.24\textwidth}}
+  \toprule
+  \textbf{挑战} & \textbf{对齐轴} & \textbf{生成—决策耦合轴} & \textbf{评估轴} \\
+  \midrule
+  长尾场景覆盖 & 行为对齐（危险场景生成） & 环境代理（闭环训练） & 对抗场景覆盖率 \\
+  实时性与计算效率 & 特征对齐（压缩表征） & 嵌入决策回路（低延迟） & 推理延迟与闭环得分 \\
+  仿真到真实 & 特征对齐（域迁移） & 环境代理（Sim2Real 数据） & 真实分布上的闭环性能 \\
+  安全与可解释性 & 价值对齐（风险信号） & 嵌入决策回路（可审计） & 逐实例安全推理 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    chal/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                 fill=structurecolor!12, minimum width=2.4cm, minimum height=1.3cm,
+                 align=center, font=\footnotesize\bfseries},
+    old/.style={rectangle, rounded corners, draw=gray!60, thick,
+                fill=gray!10, text width=3.0cm, minimum height=1.4cm,
+                align=center, font=\scriptsize},
+    new/.style={rectangle, rounded corners, draw=red!60, thick,
+                fill=red!8, text width=3.8cm, minimum height=1.4cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, red!70},
+    ref/.style={font=\scriptsize, text=structurecolor, align=center}
+  ]
+    \node[font=\small\bfseries, text=gray!80] at (2.2, 1.0) {直觉解法};
+    \node[font=\small\bfseries, text=red!70]   at (6.6, 1.0) {$\Longrightarrow$ 结构性范式};
+    \node[font=\small\bfseries, text=structurecolor] at (11.8, 1.0) {代表工作};
+    \node[chal] (c1) at (-1.6, -0.5) {长尾\\场景覆盖};
+    \node[old]  (o1) at (2.2, -0.5)  {数据增强\\更多安全数据};
+    \node[new]  (n1) at (6.6, -0.5)  {\textbf{学习危险后果}\\反事实合成 + 可控危险生成};
+    \node[ref]  (r1) at (11.8, -0.5) {AD-R1, Nexus,\\RiskMV-DPO};
+    \draw[arr] (o1.east) -- (n1.west);
+    \node[chal] (c2) at (-1.6, -2.8) {实时性\\与计算效率};
+    \node[old]  (o2) at (2.2, -2.8)  {缩小模型\\减少参数};
+    \node[new]  (n2) at (6.6, -2.8)  {\textbf{改变知识的存在形式}\\压缩 / 缓存 / 蒸馏 / 推理时丢弃};
+    \node[ref]  (r2) at (11.8, -2.8) {X-Mind, VectorWorld,\\WPT, Flash-WAM};
+    \draw[arr] (o2.east) -- (n2.west);
+    \node[chal] (c3) at (-1.6, -5.1) {仿真到\\真实的差距};
+    \node[old]  (o3) at (2.2, -5.1)  {让仿真更真\\域随机化};
+    \node[new]  (n3) at (6.6, -5.1)  {\textbf{把仿真当作有偏先验}\\可控世界生成 + 在线适应};
+    \node[ref]  (r3) at (11.8, -5.1) {Cosmos-Transfer1,\\PIA};
+    \draw[arr] (o3.east) -- (n3.west);
+    \node[chal] (c4) at (-1.6, -7.4) {安全与\\可解释性};
+    \node[old]  (o4) at (2.2, -7.4)  {事后解释\\附加解释模块};
+    \node[new]  (n4) at (6.6, -7.4)  {\textbf{架构内建可审计性}\\稀疏世界模型 + 因果分解};
+    \node[ref]  (r4) at (11.8, -7.4) {SafeDrive, CSD-WM};
+    \draw[arr] (o4.east) -- (n4.west);
+  \end{tikzpicture}}
+  \caption{四个前沿挑战的范式转变矩阵。每个挑战都经历了从“直觉解法”到“结构性范式”的转变：长尾覆盖从“更多安全数据”转向“学习危险后果”；实时性从“缩小模型”转向“改变知识的存在形式”；Sim2Real 从“让仿真更真”转向“把仿真当作有偏先验”；安全与可解释性从“事后解释”转向“架构内建可审计性”。}
+  \label{fig:challenges-paradigm-shift}
+\end{figure}
+
+
+\subsection{长尾场景覆盖：从“生成危险”到“学会危险”}
+
+\subsubsection{问题诊断：长尾为什么不能靠“更多数据”解决}
+
+长尾场景覆盖是自动驾驶世界模型最顽固的挑战，其困难不在于“不知道长尾是什么”，而在于三个结构性事实。第一，\textbf{长尾场景在自然分布中极度稀疏}：即使采集数百万公里真实驾驶数据，某些安全关键的交互模式（如特定角度的切入、罕见的道路施工组合）仍然可能一次都不出现。第二，\textbf{长尾场景不能为了采集而被主动制造}：不能为了采集数据而在真实道路上安排行人横穿。第三，\textbf{世界模型自身存在“乐观偏差”}：AD-R1 指出了一个被以往工作低估的问题：仅用安全专家数据训练的世界模型，\textbf{无法预测错误动作的后果}，因为它在训练中从未见过“危险是如何发生的”\cite{adr12026}。一个只会预测“一切都会顺利”的世界模型，在闭环 RL 中作为 critic 时，会系统性低估风险。
+
+\subsubsection{技术路线一：解耦扩散与可控危险生成}
+
+第一类路线从\textbf{生成机制}入手，让世界模型能够按需生成“目标导向的危险场景”。Nexus 指出了一个核心矛盾：整段序列去噪缺乏在线反应性，逐帧预测又缺乏精确的目标状态引导\cite{nexus2025}。它的解法是\textbf{解耦扩散}：为不同 token 分配独立的噪声状态，用低噪声的“目标状态”引导生成方向，同时在去噪过程中动态注入环境反馈。Nexus 在一个包含 540 小时仿真数据的 corner case 数据集上训练，覆盖切入、急刹和碰撞，位移误差降低 40\%，并通过数据增强将闭环规划提升 20\%\cite{nexus2025}。RiskMV-DPO 走的是同一方向的另一条实现：用\textbf{风险可控的多视角扩散}，让生成的风险水平成为一个可调条件，而不是一个随机副产品\cite{riskmv2026}。
+
+\subsubsection{技术路线二：反事实合成与“诚实的”世界模型}
+
+第二类路线从\textbf{训练信号}入手，直接修正世界模型的乐观偏差。AD-R1 的解法是\textbf{反事实合成}：系统性地生成“合理的碰撞与驶离道路事件”，把世界模型从一个“被动的场景补全器”转变为一个“\textbf{对危险诚实的预测器}”\cite{adr12026}。AD-R1 将这一 Impartial World Model 作为闭环 RL 的内部 critic，让智能体在“梦中”评估候选动作的危险后果。在 Risk Foreseeing Benchmark 上，该模型显著优于基线；作为 critic 时，它大幅减少了挑战性仿真中的安全违规\cite{adr12026}。这一路线的关键判断是：\textbf{让模型学习危险后果，是构建安全智能体的必要步骤}。
+
+\subsubsection{边界与开放问题}
+
+两条路线的边界都围绕“生成的危险是否可信”。Nexus 和 RiskMV-DPO 的危险场景仍然是\textbf{分布内的组合}：它们生成的是训练数据中已有元素的新组合，而不是真正未见过的因果结构。AD-R1 的反事实合成虽然更主动，但其“合理碰撞”的定义本身依赖于一个先验的危险模型。一个开放问题是：\textbf{如何在不引入人类偏见的前提下，定义“哪些反事实是值得生成的”}。另一个开放问题是长尾的\textbf{持续学习}：NOMAD 指出，智能体需要在适应新长尾场景的同时不遗忘旧技能，它用非参数贝叶斯记忆与扩散专家实现终身轨迹规划\cite{nomad2026}；但这一思路能否扩展到世界模型本身，仍未验证。
+
+
+\subsection{实时性与计算效率：从“缩小模型”到“改变知识的存在形式”}
+
+\subsubsection{问题诊断：实时性不是单纯的“加速”}
+
+自动驾驶对实时性的要求是硬约束：底层控制通常需要 10---50\,Hz，紧急场景甚至更高。但世界模型（尤其是扩散和视频生成模型）的推理延迟往往在数百毫秒到数秒量级。一个常见的误解是“把模型做小就能实时”，但 2026 年的工作表明，实时性的真正瓶颈不只是参数量，而是\textbf{知识在推理时以什么形式存在}：如果每一步决策都需要完整的世界模型前向传播，那么无论模型多小，延迟都难以满足闭环要求。
+
+\subsubsection{技术路线一：推理时压缩与流式生成}
+
+第一类路线在\textbf{推理时}降低计算成本。X-Mind 用 \textbf{Deep Compression Autoencoder} 将 12 帧未来推演压缩为仅 \textbf{96 个 token}，并用\textbf{递归块扩散}把多步去噪折叠进骨干网络的一次前向传播\cite{xmind2026}。VectorWorld 走的是\textbf{流式生成}路线：它增量生成 64\,m \(\times\) 64\,m 的矢量图 tile，用一步掩码补全实现实时外推，并在 Waymo 和 nuPlan 上支持\textbf{实时 1\,km+ 闭环滚动}\cite{vectorworld2026}。这一路线的核心判断是：\textbf{不需要一次性生成整个未来，只需要生成下一步决策所需的最小充分表征}。
+
+\subsubsection{技术路线二：训练时内化，推理时丢弃世界模型}
+
+第二类路线更激进：\textbf{世界模型只在训练时存在}。WPT 提出“世界到策略迁移”的训练范式：世界模型预测未来，可训练奖励模型评估候选轨迹与预测未来的一致性，教师策略由此获得“未来感知”的规划能力；然后通过策略蒸馏和世界奖励蒸馏，将这一能力迁移到一个轻量级学生策略\cite{wpt2026}。部署时，世界模型、奖励模型和多模态候选生成被\textbf{全部丢弃}，只保留学生策略的一次前向传播。在 Bench2Drive 闭环评测中，教师策略的驾驶得分为 79.23，学生策略为 72.61；学生策略的推理延迟为 64 毫秒，比教师策略的 312 毫秒快 \textbf{4.9 倍}\cite{wpt2026}。这一路线的判断与第~11.6 节的 ReDrive 一脉相承：\textbf{世界模型的价值可以完全内化到训练中，实时推理不需要它}。
+
+\subsubsection{边界与开放问题}
+
+两条路线的边界不同。推理时压缩的边界是\textbf{信息损失}：96 个 token 或一步掩码补全能否保留所有决策关键信息，取决于压缩器是否学到了正确的抽象。训练时内化的边界是\textbf{知识固化}：学生策略一旦训练完成，就无法在部署后利用新的世界模型知识进行适应。一个开放问题是：\textbf{能否设计一种“按需调用”的机制}，即在常规场景中只运行轻量策略，在检测到分布偏移或高风险时临时调用世界模型进行验证（这与 FFDC-WAM 的“何时相信想象”在问题结构上相通）。
+
+
+\subsection{仿真到真实的差距：从“域随机化”到“把仿真当作有偏先验”}
+
+\subsubsection{问题诊断：Sim2Real 不是“让仿真更真”}
+
+仿真到真实的差距（Sim2Real Gap）通常被理解为“仿真器不够真实”。但 2026 年的工作表明，更准确的诊断是：\textbf{仿真与真实之间的差距不是均匀的，而是结构性的}。某些因素（如光照、纹理）可以通过域随机化缩小；另一些因素（如接触动力学、传感器噪声的时序相关性）很难在仿真中精确复现。因此，Sim2Real 的核心问题不是“消除差距”，而是“\textbf{在存在结构性偏置的情况下，如何高效地迁移}”。
+
+\subsubsection{技术路线一：可控世界生成与数据富集}
+
+第一类路线用世界模型做\textbf{仿真到真实的翻译}。Cosmos-Transfer1 是一个条件世界生成模型，接收分割、深度、边缘等多种空间控制输入，通过自适应多控制分支生成高度可控的世界模拟\cite{cosmostransfer1}。它被明确用于 \textbf{Sim2Real}：将仿真环境转换为照片级真实视频，同时保留机器人策略训练所需的结构与运动属性\cite{cosmostransfer1}。在自动驾驶场景中，它用结构化仿真数据生成多样、逼真的驾驶场景，支持感知与规划系统的规模化训练。
+
+\subsubsection{技术路线二：把仿真当作有偏先验}
+
+第二类路线更谨慎：它不假设仿真可以“变得足够真”，而是把仿真轨迹当作\textbf{有偏先验}。PIA（Prior-Informed Adaptation）在异构的低保真和高保真仿真轨迹上预训练世界模型，然后用\textbf{不确定性正则化规划}在目标域中用少量交互进行适应\cite{pia2026}。PIA 的核心判断是：\textbf{不需要一个准确的仿真器来做策略迁移}；仿真的残差失配可以在在线适应中被修正。在自动驾驶竞速场景中，PIA 在仿真中跨赛道和路面变化适应更快、圈速更低、失败更少；在真实全尺寸赛车上，它用不到一小时的实车交互实现了可靠的少样本适应\cite{pia2026}。
+
+\subsubsection{边界与开放问题}
+
+两类路线的边界都围绕“仿真偏置是否可修正”。可控生成路线依赖生成模型对真实分布的覆盖：如果真实世界中存在生成模型从未见过的现象（如极端天气下的传感器物理退化），翻译后的数据仍然可能缺失关键模式。有偏先验路线依赖在线适应的样本效率：在安全关键场景中，可用于在线适应的交互预算可能极其有限。一个开放问题是：\textbf{如何量化仿真偏置的结构}，并据此决定哪些因素应该通过生成来修正、哪些应该通过在线适应来吸收。
+
+
+\subsection{安全与可解释性：从“事后解释”到“架构内建的可审计性”}
+
+\subsubsection{问题诊断：可解释性不是“锦上添花”，而是监管前提}
+
+2026 年，世界模型的可解释性正在从研究兴趣转变为\textbf{部署前提}。CSD-WM 提到，GRVA 建议 WP.29 在 2026 年通过自动驾驶系统全球技术法规草案。机动车自动驾驶走车辆型式认证。欧盟《AI 法案》把法规 2018/858 和 2019/2144 列入附件一 B 部分。对这类产品，法案直接适用的主要是高风险分类条款，数据治理、透明度和人类监督等要求通过型式认证法规落实\cite{csdwm2026}。CSD-WM 的作者明确指出：\textbf{当前世界模型在结构上无法满足即将到来的透明度要求}：它们的潜在表征将道路几何、智能体行为、天气条件和稀有事件动态纠缠在高维流形中，工程师和监管者都无法检查\cite{csdwm2026}。这意味着，安全与可解释性不能靠“事后加一个解释模块”来解决，而需要在\textbf{架构层面}内建可审计性。
+
+\subsubsection{技术路线一：稀疏世界模型与逐实例安全推理}
+
+SafeDrive 从\textbf{安全推理的粒度}入手。它指出，端到端规划通常只给一条轨迹打一个“整体安全分”，却说不清这条轨迹\textbf{安全在哪、危险在哪}；稠密世界模型（BEV/occupancy）以网格为中心，也缺乏对象间的交互关系建模\cite{safedrive2026}。SafeDrive 的解法是\textbf{轨迹条件化的稀疏世界模型}（SWNet）：对每条候选轨迹，只推演周围关键实体的未来行为，再由细粒度推理网络（FRNet）进行\textbf{逐实例碰撞评估}和\textbf{逐时刻可行驶区域合规评估}。在 NAVSIM 上，SafeDrive 达到 91.6 PDMS、仅 0.5\% 碰撞率；在 Bench2Drive 上驾驶得分为 66.77\cite{safedrive2026}。它的核心贡献不是更高的分数，而是\textbf{把“为什么安全/不安全”变成了可检查的逐对象、逐时刻证据}。
+
+\subsubsection{技术路线二：因果分解与监管对齐的表征}
+
+CSD-WM 走得更远：它提出一个统一的\textbf{因果场景分解}框架，包含三个可解释性层次。第一，\textbf{解缠潜在因子化}，将静态基础设施、动态智能体和环境条件编码为可分离的因子；第二，\textbf{因果归因}，通过扩散模型反演和概念激活向量识别哪些场景因素支配安全关键决策；第三，\textbf{交叉注意力接地}，将文本场景描述空间锚定到生成的场景区域\cite{csdwm2026}。CSD-WM 将每个可解释性输出映射到其所讨论的自动驾驶法规草案和 EU AI Act 的监管证据要求，为认证提供了一条合规路线图。需要说明的是，CSD-WM 目前是概念与架构贡献，尚未进行实证评估；它提出的指标和阈值是设计目标而非报告结果\cite{csdwm2026}。
+
+\subsubsection{边界与开放问题}
+
+两条路线的边界不同。SafeDrive 的边界是\textbf{稀疏世界模型的覆盖范围}：只推演关键实体意味着可能遗漏低概率但高影响的交互。CSD-WM 的边界是\textbf{解缠的代价}：架构强制解缠可能以生成质量为代价，且解缠的“正确粒度”本身依赖于监管定义。一个开放问题是：\textbf{如何在不牺牲预测性能的前提下，将可解释性从“附加约束”变为“架构的有机组成部分”}。这与第~13章将讨论的安全部署框架直接相关：可解释性不是评测的一个子项，而是贯穿训练、部署和监控全生命周期的结构性要求。
+
+
+\subsection{四个挑战的共同判断与三个设计轴的收束}
+
+表~\ref{tab:challenges-summary} 汇总了四个挑战的代表工作、核心判断与主要边界。
+
+\begin{table}[htbp]
+  \caption{11.8 节四个挑战的结构化总结}
+  \label{tab:challenges-summary}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.24\textwidth}p{0.26\textwidth}p{0.24\textwidth}}
+  \toprule
+  \textbf{挑战} & \textbf{代表工作} & \textbf{核心判断} & \textbf{主要边界} \\
+  \midrule
+  长尾覆盖 & AD-R1, Nexus, RiskMV-DPO & 学习危险后果，而非只喂安全数据 & 反事实的“合理性”依赖先验危险模型 \\
+  实时性 & X-Mind, VectorWorld, WPT & 改变知识的存在形式，而非单纯缩小模型 & 压缩损失与知识固化之间的权衡 \\
+  Sim2Real & Cosmos-Transfer1, PIA & 把仿真当作有偏先验，而非等待完美仿真器 & 生成覆盖与在线适应预算的约束 \\
+  安全可解释 & SafeDrive, CSD-WM & 架构内建可审计性，而非事后解释 & 稀疏覆盖与解缠代价的权衡 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+回到第~11.1 节的三个设计轴，这四个挑战的位置可以概括如下。在\textbf{对齐轴}上，长尾覆盖和安全可解释性分别推向“行为对齐”和“价值对齐”的极端：前者要求世界模型生成能够区分危险动作的未来，后者要求预测与安全信号直接挂钩。在\textbf{生成—决策耦合轴}上，实时性的两条路线分别代表了“紧耦合但压缩”和“松耦合但内化”两种策略，而 Sim2Real 的核心问题是在环境代理角色中如何保证代理的保真度足以支撑决策。在\textbf{评估轴}上，四个挑战共同指向同一个结论：\textbf{单一指标无法回答“世界模型是否值得信赖”}；需要的是分轴的、闭环的、且与监管证据要求对齐的评估体系。
+
+这一结论正是第~13章的主题。本章第11.2至11.7节讨论的生成、评估、决策对齐与世界-动作交互，以及四个挑战，最终都需要在统一的评测阶梯（L0-L7）、闭环方法论和安全部署框架中被重新审视。驾驶世界模型的价值不在于它生成的世界有多逼真，而在于它能否在\textbf{长尾、实时、跨域和安全可审计}这四个约束下，为决策提供可信的未来。
+
+\section{本章小结}
+
+本章系统梳理了世界模型在自动驾驶领域的完整演进脉络，从最初作为场景理解与数据合成的感知工具，逐步跃升为决定车辆行为的核心组件。回顾全章，自动驾驶世界模型的发展可以被概括为一条主线、两次范式跃迁和四个前沿边界。
+
+\textbf{一条主线，是自动驾驶世界模型正从“画得像”走向“决策得好”。}第~11.1 节提出了贯穿全章的三个设计轴：\textbf{对齐轴}（特征/价值/行为对齐）、\textbf{生成—决策耦合轴}（离线生成、环境代理、嵌入回路）与\textbf{评估轴}（开环保真、闭环安全、分轴诊断）。这三个轴为读者在快速扩张的文献中定位每一项工作提供了操作化的坐标系。
+
+\textbf{第一次范式跃迁，发生在生成与评估层面。}第~11.2 与 11.3 节讨论了驾驶场景生成。生成侧的核心趋势分成两条：DrivingWorld 用视频 GPT 做长时自回归生成，Epona 与 CausalDrive 把自回归的长程因果性和扩散或流匹配的单步保真度结合起来；GAIA 系列则展示了从粗粒度自回归（GAIA-1）到细粒度结构化条件注入（GAIA-2）的控制升级。与此同时，第~11.4 与 11.5 节指出，评估侧正在经历从“单一视觉指标”向“闭环+多轴诊断”的转变。渐进鲁棒性框架（1.0 到 3.0）界定了安全的层次；HUGSIM 与 Bench2Drive 将评测带入闭环；WorldLens 与 NAVSIM v2 则用 24 项细粒度指标与 navhard 分割，将“模型在哪一个轴上失败”变成了可诊断的问题。
+
+\textbf{第二次范式跃迁，发生在决策与交互层面。}第~11.6 节深入剖析了端到端自动驾驶世界模型的代际演进。第一代（World4Drive、LAW）将未来表征作为辅助信号；第二代（PlanWAM、ForeDrive、DriveFuture、DA-WAM、ReDrive）则要求未来表征必须被规划目标主动塑造。其中，DA-WAM 的“动作特定决策信息性”与 ReDrive 的“训练内化、推理极简”代表了两种极端的工程解法。第~11.7 节则将视线推向目前最前沿的 World-Action Interactive Model（WAIM）。DAWN 用递归细化打破了传统 WAM 的单向级联或并联结构，让世界预测与动作假设互为条件；随后的 SimVTA（仿真接地监督）、FFDC-WAM（执行时验证）、ReWAM（他车博弈交互）进一步将 WAIM 的交互回路从模型内部扩展到了外部环境与多智能体之间。
+
+\textbf{四个前沿边界，构成了第~11.8 节的挑战清单。}第一，\textbf{长尾覆盖}，必须让世界模型学会预测危险后果（如 AD-R1、Nexus），缓解乐观偏差；第二，\textbf{实时性}，不能只靠缩小模型，而需改变知识的存在形式（如 X-Mind 的极简 token 压缩、WPT 的推理时丢弃世界模型）；第三，\textbf{仿真到真实的差距}，从“域随机化”走向“将仿真视为有偏先验”（如 PIA）或“可控世界生成”（如 Cosmos-Transfer1）；第四，\textbf{安全与可解释性}，正从“事后解释”走向“架构内建的可审计性”（如 SafeDrive、CSD-WM），以应对越来越严苛的监管要求。
+
+纵观第 4 至第 11章，世界模型的架构经历了潜在状态、视频生成、JEPA 表征预测、SSM 序列建模、3D/4D 几何、代码世界模型以及 WAM/WAIM 的多次裂变。但在自动驾驶场景中，这些技术的最终试金石只有一个：\textbf{能否在长尾、实时、跨域和安全可审计的现实约束下，为车辆提供可信的未来，并做出安全的决策}。
+
+正如本章反复强调的，\textbf{预测得准不等于决策得好}。视觉逼真度或开环预测精度的提升，无法直接兑换为闭环安全。驾驶场景里还有一层没有收完：自车、他车、行人和基础设施同时改变同一个未来。第12章把这件事收成多智能体世界模型的一般形式，讨论共享状态、意图对齐和规范检查。
+
+\textbf{本章遗留问题与第12章任务。} 本章已经指出，驾驶未来由多个智能体的策略共同决定。第12章将回答：联合动作如何进入转移，局部观测如何进入信念，共享世界模型与分散世界模型各把状态放在哪里，以及滚动结果为什么还要满足不断更新的规范。读者应带着本章的他车博弈和法规遵从，去看第12章的形式化：画面合理，并不自动意味着各参与者依据同一个世界在行动。第13章再把这些证据放进统一的评测、部署与治理框架。
+
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 世界模型在自动驾驶中承担哪三种核心作用？请分别举例说明。
+  \item[\textbf{[基础]}] 驾驶场景生成的四类路线各有什么优势和局限？在什么场景下应选择哪条路线？
+  \item[\textbf{[基础]}] GAIA-2 采用什么架构实现可控驾驶场景生成？其与 GAIA-1 的核心区别是什么？
+  \item[\textbf{[基础]}] 为什么鲁棒性是驾驶世界模型的核心挑战？渐进鲁棒性框架将鲁棒性分为哪三个阶段？
+  \item[\textbf{[基础]}] 闭环评估与开环评估的核心区别是什么？为什么许多在开环评估中表现优秀的模型在闭环评估中表现下降？
+  \item[\textbf{[基础]}] PerlAD 在 Bench2Drive 上的驾驶得分应如何与开环 L2、闭环驾驶得分一起解读？HUGSIM 的 3D 高斯重建与第 8章的 3DGS 有何联系？
+  \item[\textbf{[基础]}] World4Drive 和 LAW 在端到端自动驾驶中分别解决了什么核心问题？
+  \item[\textbf{[基础]}] DAWN 的世界-动作交互模型与第 10章的 WAM 有何本质区别？递归细化机制如何提升规划性能？
+  \item[\textbf{[思辨]}] 对比自动驾驶世界模型与具身智能世界模型（第 10章）的异同，分析自动驾驶场景的特殊挑战。
+  \item[\textbf{[思辨]}] 为什么说“自回归与扩散的融合”不仅是为了画质，更是为了交互反应性？CausalDrive 是如何从输入端消除 oracle 的？
+  \item[\textbf{[实现]}] 给定一个驾驶世界模型和“急打方向盘”或“急刹车”等危险动作，观察世界模型能否预测出失控或碰撞。尝试加入 AD-R1 风格的反事实合成训练，观察乐观偏差（危险动作预测误差）是否降低。
+  \item[\textbf{[思辨]}] 假设你要设计一个面向城市复杂交通场景的自动驾驶世界模型，你会如何选择场景生成方法、鲁棒性策略和评测体系？请给出你的设计思路，并对照第13章表~\ref{tab:failures-mapping-ch13}，同时结合本章的乐观偏差与开环-闭环鸿沟，预测它最可能遭遇的失败模式。
+\end{problemset}
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

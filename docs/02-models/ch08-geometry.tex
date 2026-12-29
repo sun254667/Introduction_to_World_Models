@@ -1,0 +1,1042 @@
+% 第8章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{3D/4D 与几何世界模型}
+\label{ch:3d4d}
+\begin{refsection}
+
+\begin{introduction}
+  \item 几何世界模型：定位、形式化与维度生长框架
+  \item Pseudo-4D 与连续 4D 的核心区别
+  \item 静态 3D 几何表征：NeRF、3DGS、占据栅格与点云
+  \item 动态 4D 世界建模：重建、生成、预测与一致性
+  \item 结构化与统一表示：4D 场景图、DynamicVerse 与 AETHER
+  \item 评测接口与开放挑战：可操作的 4D 指标与跨尺度问题
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{概念与定位}：说明 3D/4D 世界模型在“外观—几何—动力学”框架中的位置，区分 Pseudo-4D 与连续 4D，明确几何重建、生成、预测与决策闭环的边界；
+  \item \textbf{表示与选择}：比较 NeRF、3DGS、占据栅格、点云与场景图的差异，说明动态 NeRF（变形场、高维切片、平面分解等）与动态 3DGS 两条 4D 重建主线的适用条件，并能根据任务需求选择合适表征；
+  \item \textbf{4D 建模能力}：解释 4D 重建的三类方法、4D 生成的三类路线与条件控制类型、动作条件预测的三种注入方式以及时空一致性的度量；
+  \item \textbf{代表工作}：说明 4D 全景场景图的构建流程及几何—语义融合的核心设计，理解 DynamicVerse 与 AETHER 如何推动几何表征向统一、结构化方向演进；
+  \item \textbf{偏差与诊断}：说明“几何外观不一致”与“指标欺骗”如何体现几何世界模型的偏差，并能给出诊断指标。
+\end{itemize}
+
+\vspace{0.5\baselineskip}
+第5章介绍了视频生成世界模型，其直接在像素或 Token 空间中生成未来观测；第6章介绍了 JEPA 在抽象表征空间中的预测；第7章介绍了状态空间模型在长序列建模上的线性复杂度优势。然而，这些架构主要在二维图像平面或抽象表征空间中运作。真实世界本质上是三维的，且在时间维度上持续演化。仅依靠二维表征难以精确刻画物体的空间结构、遮挡关系和几何一致性，也难以支撑需要精确三维推理的任务，如机器人抓取、狭窄空间泊车和混合现实中的虚实融合。
+
+3D/4D 几何世界模型正是在这一背景下成为世界模型谱系中不可替代的一条路线。它的核心不是“生成看起来真实的像素”，而是\textbf{学习一个显式或隐式的三维场景状态，并建模该状态随时间的演化}。本章聚焦于这一路线的\textbf{几何表征层}：3D 场景如何表示，4D 动态如何重建、生成和预测，以及这些几何能力如何为下游的具身决策和自动驾驶提供空间基础。完整的“预测—决策”闭环、WAM 的动作耦合以及闭环评测，分别在第10、11、13章展开。
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：从几何表征到 4D 世界建模}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+本章沿“定位—基础—表示—4D 能力—结构化与统一—评测与挑战”展开。第8.1节建立维度生长框架，给出形式化定义，区分 Pseudo-4D 与连续 4D，并用六轴框架定位本章。第8.2节补充相机模型、3D 表示分类与体渲染等几何基础。第8.3节介绍 NeRF、3DGS、占据栅格和点云四类 3D 几何表征，并给出表示选择指南与训练目标。第8.4节将 4D 建模组织为 4D 重建、4D 生成与一致性、动作条件 4D 预测、重建生成融合四个层面，并补充动态 NeRF（变形场、高维切片、平面分解等）与代表性生成工作。第8.5节讨论 4D 全景场景图、几何语义融合以及 DynamicVerse 与 AETHER 等统一框架。第8.6节聚焦几何世界模型的可操作评测指标、跨尺度问题与特有挑战。第8.7节为本章小结。
+\end{tcolorbox}
+
+\textbf{本章定位与主线。} 按第1章的界定，本章对应的是表示轴上的“显式几何表征”分支。它与第5章的视频生成（像素/Token 空间）和第7章的 SSM（序列压缩）有根本区别：本章试图在真正的三维空间（或四维时空）中维护物体的存在。按第2章的主线，几何模型的模型偏差有其特有的形态：最突出的偏差是指标与闭环结果脱节：渲染损失或倒角距离已经较好时，几何上仍可能留下漂浮点和空洞，闭环碰撞率仍然偏高。倒角距离只比较预测点集与真值点集的最近邻距离。细墙、细杆在点集里只占很少的点，漏掉它们时倒角距离几乎不变，车辆仍会撞上去。另一种偏差是\textbf{Pseudo-4D 的连续性幻觉}。本章将在 8.4、8.6 节反复呼应这一主线。
+
+
+\section{几何世界模型：定位与形式化}
+
+\subsection{从视频生成到几何世界模型}
+
+第5章讨论的视频生成世界模型在二维像素或 Token 空间中预测未来观测，视觉保真度高，但\textbf{不显式维护三维几何}。这意味着：当相机视角变化时，同一物体的外观可能不一致；当物体被遮挡后重新出现时，模型可能“忘记”它曾经存在；当需要精确的空间关系判断时，像素空间中的统计模式无法直接提供度量尺度上的几何约束。
+
+3D/4D 几何世界模型通过引入显式的三维场景状态来弥补这一缺口。场景状态定义在三维空间中，既包括 NeRF 这类隐式场，也包括 3DGS、占据栅格和点云。它们的共同点是：\textbf{场景状态在三维空间中定义}，预测和生成围绕这一三维状态展开，而不是仅围绕像素展开。
+
+\begin{remark}
+几何世界模型与视频生成世界模型并非替代关系。第5章的视频生成路线提供高保真视觉外观，几何世界模型提供空间结构和物理尺度。AETHER 等工作尝试在统一框架中联合重建、预测和规划，正是两条路线融合的体现\cite{aether2025}。
+\end{remark}
+
+\subsection{维度生长：外观、几何与动力学}
+
+TPAMI 2026 综述《Simulating the Real World》提出了“维度生长”的统一框架：真实世界之所以“真实”，靠三样东西：\textbf{外观（Appearance）、几何（Geometry）和动力学（Dynamics）}。四大生成赛道本质上是对这三要素不同子集的建模\cite{hu2026simulating}：
+
+\begin{itemize}
+  \item \textbf{2D 图像生成} \(=\) 外观；
+  \item \textbf{视频生成} \(=\) 外观 \(+\) 动力学；
+  \item \textbf{3D 生成} \(=\) 外观 \(+\) 几何；
+  \item \textbf{4D 生成} \(=\) 外观 \(+\) 几何 \(+\) 动力学。
+\end{itemize}
+
+这一框架的核心判断是：各模态不是平行的孤岛，而是维度递进的同一棵进化树。2D 是高维生成的“地基”，3D 补充几何维度，视频补充动力学维度，4D 是两条支线的合流\cite{hu2026simulating}。对于世界模型而言，还需要第四个要素，即\textbf{动作/干预}：仅有外观、几何和动力学，模型只能“描述世界会如何演化”；只有引入动作条件，模型才能回答“如果我做不同的事，世界会怎样变化”。本章聚焦前三者在几何表征层的实现，动作条件化在第8.4.3节从表示角度讨论，完整的决策耦合在第10章展开。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.4cm, minimum height=1.4cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    label/.style={font=\footnotesize, align=center}
+  ]
+    \node[box] (d2) at (0,0) {\textbf{2D 生成}\\外观};
+    \node[box, fill=second!15] (d3) at (4.5,0) {\textbf{3D 生成}\\外观 + 几何};
+    \node[box, fill=third!15] (d4) at (9,0) {\textbf{4D 生成}\\外观 + 几何 + 动力学};
+
+    \node[box, fill=gray!20] (v) at (4.5,-2.5) {\textbf{视频生成}\\外观 + 动力学};
+
+    \draw[arrow] (d2) -- (d3);
+    \draw[arrow] (d2) -- (v);
+    \draw[arrow] (d3) -- (d4);
+    \draw[arrow] (v) -- (d4);
+
+    \node[label, above=0.1cm of d2] {地基};
+    \node[label, above=0.1cm of d3] {几何补充};
+    \node[label, above=0.1cm of d4] {统一目标};
+    \node[label, below=0.1cm of v] {动力学支线};
+  \end{tikzpicture}}
+  \caption{维度生长的统一框架。2D 生成是地基，3D 生成补充几何维度，视频生成补充动力学维度，4D 生成是两条支线的合流。}
+  \label{fig:dimensional-growth-ch8}
+\end{figure}
+
+\subsection{形式化定义与本章边界}
+
+为了明确“几何世界模型”到底建模什么，给出如下形式化轮廓。
+
+\begin{definition}[3D/4D 几何世界模型] \label{def:geo-wm-ch8}
+设 \(G_t\) 为 \(t\) 时刻的三维场景状态（可以是辐射场、高斯集合、占据栅格或点云），\(I_t\) 为外观观测，\(a_t\) 为动作。几何世界模型学习以下一个或多个分布：
+\begin{equation}
+   \label{eq:geo-wm-ch8}
+   p(G_{t+1} \mid G_{\le t}, a_{\le t}), \qquad
+   p(I_{t+1} \mid G_{t+1}), \qquad
+   p(G_{t+1}, I_{t+1} \mid G_{\le t}, I_{\le t}, a_{\le t}).
+\end{equation}
+第一项是\textbf{几何动力学}，第二项是\textbf{几何到外观的渲染/解码}，第三项是联合几何—外观预测。当 \(G_t\) 随时间演化，模型学习式~\eqref{eq:geo-wm-ch8} 中的几何动力学或联合预测时，称为 \textbf{4D 几何世界模型}。式~\eqref{eq:geo-wm-ch8} 按离散时间步书写，按离散帧预测的占据模型也属于 4D，见第 8.4.3 节。当模型只表示某一时刻的三维场景、不建模演化时，称为静态 \textbf{3D 表征模型}。能否在连续时间上查询 \(G(t)\)，是第 8.1.4 节区分连续 4D 与 Pseudo-4D 的标准。
+\end{definition}
+
+本章的内容边界需要明确区分四个层次：
+
+\begin{table}[htbp]
+  \caption{几何世界模型的四个能力层次与本章边界}
+  \label{tab:geo-capability-layers-ch8}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.26\textwidth}p{0.24\textwidth}p{0.22\textwidth}}
+  \toprule
+  \textbf{层次} & \textbf{核心问题} & \textbf{本章处理} & \textbf{后续章节} \\
+  \midrule
+  几何重建 & 给定观测，恢复三维场景状态 & 重点展开 & — \\
+  4D 生成 & 从条件生成动态三维场景 & 展开 & 第5章视频生成对照 \\
+  4D 预测 & 给定历史和动作，预测未来几何 & 展开表示层 & 第10/11章 \\
+  闭环决策 & 用几何世界模型做规划与控制 & 只给接口定位 & 第10/11章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+本章不展开具身操作的策略成功率、自动驾驶的闭环驾驶得分和大规模安全评测；这些内容分别在第10章、第11章和第13章处理。本章只回答：\textbf{几何表征有哪些选择，4D 重建/生成/预测如何工作，它们为什么对世界模型重要}。
+
+\subsection{Pseudo-4D 与连续 4D}
+
+在进入具体方法之前，必须先区分两个常被混用的概念：\textbf{Pseudo-4D} 与\textbf{连续 4D}。
+
+\begin{definition}[Pseudo-4D 与连续 4D] \label{def:pseudo-vs-continuous-4d-ch8}
+\textbf{Pseudo-4D} 指将时间轴实现为离散 3D 帧的堆叠：每个时间步独立生成或重建一个 3D 快照，相邻快照之间没有显式的连续动力学约束。\textbf{连续 4D} 则要求场景状态 \(G(t)\) 在连续时间上定义，并通过连续时间公式、场景流或变形场约束其演化，使世界沿连贯轨迹展开，而不是沿采样关键帧拼接。
+\end{definition}
+
+这一区分不是术语细节，而是决定 4D 世界模型能否支持长时预测和物理推理的关键。Pseudo-4D 的典型失败模式包括：帧间闪烁、几何漂移、物体在相邻帧之间“跳变”、以及长时滚动中动力学不连续。连续 4D 通过显式的时间连续性约束（如 neural-ODE、flow-based dynamics、变形场平滑正则）来避免这些问题。
+
+\begin{remark}
+许多被称作“4D”的生成或重建工作，实际实现的是 Pseudo-4D。读者在评估一项 4D 工作时，应先问三个问题：第一，时间轴是离散帧堆叠还是连续时间查询？第二，是否有显式的动力学或运动学约束？第三，模型能否在未观测的时间戳上查询场景状态？这三个问题区分了“看起来像 4D 的视频”与“真正维护连续世界状态的 4D 模型”\cite{kong20253d4dsurvey}。
+\end{remark}
+
+\subsection{六轴坐标与前后章关系}
+
+用第1章的六轴分类框架定位本章：在\textbf{表示轴}上，本章对应 3D/4D 几何、点云和占据栅格；在\textbf{功能轴}上，覆盖理解、预测和生成；在\textbf{时间轴}上，3D 表征是静态快照，4D 建模引入短时到长时的演化；在\textbf{交互轴}上，4D 预测从被动观测逐步走向动作条件；在\textbf{决策耦合轴}上，本章主要停留在“世界模型作为几何预测器”，完整耦合留给第10/11章。
+
+\begin{table}[htbp]
+  \caption{第8章在六轴框架中的坐标}
+  \label{tab:ch7-six-axes}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.34\textwidth}p{0.34\textwidth}}
+  \toprule
+  \textbf{轴} & \textbf{本章主要取值} & \textbf{相邻章节} \\
+  \midrule
+  表示轴 & 3D/4D、NeRF、3DGS、占据栅格、点云、场景图 & 第5章视频/Token；第6章抽象表征 \\
+  功能轴 & 理解、预测、生成 & 第4章决策；第10章动作生成 \\
+  决策耦合轴 & 几何预测器（弱耦合） & 第10章 WAM；第11章闭环规划 \\
+  交互轴 & 被动观测 \(\to\) 动作条件 4D 预测 & 第5章交互式视频；第10章 VLA/WAM \\
+  时间轴 & 静态 3D \(\to\) 短时 4D \(\to\) 长时 4D 预测 & 第7章长序列；第13章长时一致性 \\
+  领域轴 & 通用几何、机器人、自动驾驶 & 第10/11章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+为了更直观地理解本章架构与全书其他核心架构的差异，表~\ref{tab:cross-chapter-comparison-ch8} 从预测空间、几何显式性、动作条件、计算成本和典型应用五个维度，对视频生成、JEPA、SSM 和 3D/4D 几何世界模型进行了横向对比。
+
+\begin{table}[htbp]
+  \caption{四类世界模型架构的核心特征对比}
+  \label{tab:cross-chapter-comparison-ch8}
+  \centering
+  \footnotesize
+  \begin{tabular}{p{0.13\textwidth}p{0.17\textwidth}p{0.17\textwidth}p{0.17\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{视频生成}\newline（第5章） & \textbf{JEPA}\newline（第6章） & \textbf{SSM}\newline（第7章） & \textbf{3D/4D 几何}\newline（本章） \\
+  \midrule
+  预测空间 & 像素/Token 空间 & 抽象表征空间 & 序列隐状态空间 & 3D/4D 几何状态空间 \\
+  几何显式性 & 隐式（无显式几何） & 隐式（丢弃几何细节） & 隐式（序列压缩） & 显式/参数化（高几何精度） \\
+  动作条件 & 需显式/潜在动作注入 & 动作条件 JEPA & 输入拼接/参数调制 & 动作条件 4D 预测 \\
+  计算成本 & 高（迭代去噪） & 低至中（单次前向） & 低（线性复杂度） & 中至高（渲染/体素计算） \\
+  典型应用 & 视频合成、交互环境 & 高效规划、物理表征 & 长序列控制、MBRL & 机器人抓取、自动驾驶 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{3D/4D 几何与渲染基础}
+
+第8.1节建立了几何世界模型的概念框架，但理解 NeRF、3DGS 和 4D 动态建模还需要具备三维视觉与图形学的基础数学工具。本节简要梳理四个核心概念：相机模型与投影几何、3D 场景的表示分类、光栅化与体渲染的离散化实现，以及如何通过变形场将时间维度引入 3D 空间，为后续具体架构的学习提供坚实的数学基础。
+
+\subsection{坐标系与相机投影}
+
+在 3D 视觉中，场景到图像的生成过程涉及三个主要坐标系。理解这些坐标系及其变换，是理解后续所有基于图像的 3D 重建与生成方法的起点。
+
+\begin{itemize}
+  \item \textbf{世界坐标系（World Coordinates）}：定义场景中物体的绝对位置，记为 \(\mathbf{X}_w = (X_w, Y_w, Z_w, 1)^\top\)（这里使用齐次坐标，以便统一矩阵乘法）。
+  \item \textbf{相机坐标系（Camera Coordinates）}：以相机光心为原点，光轴向前为 \(Z_c\) 轴，\(X_c, Y_c\) 轴分别平行于图像平面的横纵轴。世界坐标到相机坐标的变换属于刚体变换（Rigid Transformation），由相机的\textbf{外参（Extrinsics）}决定：
+  \begin{equation}
+     \label{eq:extrinsics-ch8}
+     \mathbf{X}_c = \begin{bmatrix} R & t \\ \mathbf{0}^\top & 1 \end{bmatrix} \mathbf{X}_w,
+  \end{equation}
+  其中 \(R \in SO(3)\) 为 \(3 \times 3\) 的旋转矩阵（描述相机朝向），\(t\in\mathbb{R}^3\) 是世界原点在相机坐标系中的位置。相机光心在世界坐标系中的位置记为 \(C\)，二者满足 \(t=-RC\)。
+  \item \textbf{像素坐标系（Pixel Coordinates）}：图像平面上的二维坐标，记为 \(\mathbf{p} = (u, v, 1)^\top\)。从相机坐标到像素坐标的变换由相机的\textbf{内参（Intrinsics）}决定，本质上是一种透视投影（Perspective Projection）：
+  \begin{equation}
+     \label{eq:camera-projection-ch8}
+     d \begin{bmatrix} u \\ v \\ 1 \end{bmatrix} = K \begin{bmatrix} \mathbf{I}_3 & \mathbf{0} \end{bmatrix} \mathbf{X}_c = 
+     \begin{bmatrix} f_x & s & c_x \\ 0 & f_y & c_y \\ 0 & 0 & 1 \end{bmatrix} \begin{bmatrix} X_c \\ Y_c \\ Z_c \end{bmatrix},
+  \end{equation}
+  其中 \(d = Z_c\) 为深度（Depth），\(f_x, f_y\) 为以像素为单位的焦距，\((c_x, c_y)\) 为光心在图像平面上的主点坐标，\([\mathbf{I}_3 \mid \mathbf{0}]\) 用于从四维齐次相机坐标 \(\mathbf{X}_c\) 中提取三维非齐次坐标 \((X_c, Y_c, Z_c)^\top\)。\(s\) 为像素坐标轴的偏斜（Skew，现代相机通常为 0）。
+\end{itemize}
+
+将外参和内参结合，即可得到完整的\textbf{针孔相机模型}（Pinhole Camera Model）：\(\mathbf{p} \propto K [R|t] \mathbf{X}_w\)。式~\eqref{eq:camera-projection-ch8} 的直观几何含义是：三维空间中的一条射线（从相机光心出发，穿过空间点 \(\mathbf{X}_c\)）上的所有点，在经过透视除法（除以深度 \(Z_c\)）后，都会投影到同一个二维像素点 \((u, v)\) 上。针孔投影把同一射线上的三维点送到同一个像素。NeRF 沿穿过该像素的射线采样并积分颜色。3DGS 用针孔投影把三维高斯的均值投到图像平面；协方差则先经观察变换 \(W\)，再经投影雅可比 \(J\)，按 \(\boldsymbol{\Sigma}' = J W \boldsymbol{\Sigma} W^\top J^\top\) 变到图像平面，随后按深度做光栅化与 Alpha 混合。
+
+\subsection{3D 场景的表示分类}
+
+在计算机图形学与三维视觉中，如何用计算机数据来刻画三维物体是核心问题。3D 场景的表示方法通常分为显式（Explicit）和隐式（Implicit）两大类，近年广泛使用的 3DGS 则是一种介于两者之间的混合参数化表示：
+
+\begin{itemize}
+  \item \textbf{显式表示（Explicit）}：直接存储空间中离散的几何基元或网格结构。
+  \begin{itemize}
+    \item \textbf{点云（Point Cloud）}：由一组无序的三维点 \((x_i, y_i, z_i)\) 及其属性（如 RGB 颜色、法向量）组成。它是 LiDAR 传感器的原生格式，结构简单，但不包含拓扑连接信息。
+    \item \textbf{网格（Mesh）}：由顶点（Vertices）、边（Edges）和面片（Faces，通常是三角形）组成的表面表示。它是传统光栅化渲染和 3D 建模软件的标准格式，渲染效率极高，但难以表征毛发、烟雾等无规则体积。
+    \item \textbf{体素（Voxel）}：将三维空间均匀划分为离散的网格单元（如 \(128^3\) 的分辨率），每个体素记录占用状态（Occupancy）或颜色，常用于自动驾驶中的占据预测。其缺点是内存随分辨率的立方增长，存储量为 \(\Theta(R^3)\)。
+  \end{itemize}
+  \item \textbf{隐式表示（Implicit）}：用一个连续的数学函数 \(f\)（通常由多层感知机 MLP 参数化，即神经网络）来定义空间中的几何或外观。
+  \begin{itemize}
+    \item \textbf{符号距离场（SDF）}：\(f(\mathbf{x})\) 输出空间点 \(\mathbf{x}\) 到最近物体表面的距离（外部为正，内部为负），零等值面即为物体表面。
+    \item \textbf{占据场（Occupancy Field）}：\(f(\mathbf{x})\) 输出点 \(\mathbf{x}\) 被物体占据的概率，通常以分类器的形式训练。
+    \item \textbf{辐射场（Radiance Field）}：\(f(\mathbf{x}, \mathbf{d})\) 不仅输出体积密度 \(\sigma\)（代表空间中该点对光线的阻挡程度），还输出在观察方向 \(\mathbf{d}\) 上的颜色 \(\mathbf{c}\)。这是 NeRF 的核心表示。隐式表示的优点是内存极紧凑（仅存网络权重）且空间分辨率无限，缺点是每次查询都需要计算神经网络，推理速度较慢。
+  \end{itemize}
+  \item \textbf{混合/参数化表示（Hybrid）}：用一组具有物理/几何参数的基元来表示场景。例如 3DGS 使用三维高斯原语 \(G_i(\mathbf{x})\)，每个高斯拥有中心位置、协方差矩阵、颜色和不透明度。它既像显式表示那样可以快速投影（光栅化），又具备隐式表示的连续性和可微性。
+\end{itemize}
+
+\begin{table}[htbp]
+  \caption{3D 场景表示方法的优缺点对比}
+  \label{tab:3d-representations-ch8}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.20\textwidth}p{0.22\textwidth}p{0.22\textwidth}}
+  \toprule
+  \textbf{表示类型} & \textbf{数据结构} & \textbf{核心优势} & \textbf{主要局限} \\
+  \midrule
+  点云 & 无序三维点集 & 采集直接（LiDAR）、无拓扑约束 & 缺乏表面连续性、难以直接渲染 \\
+  网格 & 顶点+三角面片 & 渲染极快、符合现代 GPU 管线 & 难以处理复杂拓扑与体积效应 \\
+  体素 & 规则三维栅格 & 结构规整、易与 3D 卷积结合 & 内存随分辨率三次方爆炸 \\
+  隐式场 (SDF/NeRF) & MLP 神经网络权重 & 内存紧凑、分辨率连续无限 & 渲染需大量网络前向，速度慢 \\
+  3D 高斯 & 带协方差的三维高斯集合 & 渲染速度极快、显式可编辑 & 内存随高斯数量增长、缺乏物理表面 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{渲染基础：从连续积分到离散化实现}
+
+有了 3D 表示，下一步就是如何将其转化为 2D 图像，这就是渲染。主流方法分为光栅化和体渲染。
+
+\textbf{光栅化（Rasterization）}：直接将几何体（如网格的三角形或 3DGS 的三维高斯）投影到图像平面，计算每个像素覆盖的几何元素并进行着色。光栅化高度依赖 GPU 硬件加速，速度极快，适合实时渲染。不透明网格光栅化难以处理半透明和复杂的体积效果；3DGS 则用排序后的 \(\alpha\) 混合处理半透明。
+
+\textbf{体渲染（Volume Rendering）}：模拟光线穿过体积介质（如云、雾或隐式辐射场）的物理过程。对于一条从相机光心 \(\mathbf{o}\) 出发、方向为 \(\mathbf{d}\) 的射线 \(\mathbf{r}(t) = \mathbf{o} + t\mathbf{d}\)，其最终像素颜色是沿途所有点辐射亮度的加权积分：
+\begin{equation}
+   \label{eq:volume-rendering-ch8}
+   \hat{C}(\mathbf{r}) = \int_{t_n}^{t_f} \mathcal{T}(t) \, \sigma(\mathbf{r}(t)) \, \mathbf{c}(\mathbf{r}(t), \mathbf{d}) \, dt,
+\end{equation}
+其中：
+\begin{itemize}
+  \item \(\sigma(\mathbf{r}(t))\) 为体积密度（Volume Density），可以理解为光线在 \(t\) 处{}{单位长度内碰到粒子并终止的微分概率（即消光系数，取值非负且可大于 1）}；
+  \item \(\mathbf{c}(\mathbf{r}(t), \mathbf{d})\) 为该点在方向 \(\mathbf{d}\) 上发出的辐射亮度；
+  \item \(\mathcal{T}(t) = \exp\left( - \int_{t_n}^{t} \sigma(\mathbf{r}(s)) \, ds \right)\) 为从近平面 \(t_n\) 到 \(t\) 的\textbf{累积透射率}（Transmittance）。直观上，它表示光线穿过前面的介质后，到达点 \(t\) 时\textbf{未被遮挡}的概率。随着 \(t\) 增大，\(\mathcal{T}(t)\) 单调不增；空区域保持不变，穿过正密度区域后下降。
+\end{itemize}
+
+\textbf{离散化实现（数值积分）}。在计算机中无法计算连续的积分，因此需要沿射线进行分层采样（Stratified Sampling）。将 \([t_n, t_f]\) 划分为 \(N\) 个小区间，在每个小区间内随机采样一个点 \(t_i\)，并令 \(\delta_i = t_{i+1} - t_i\) 为相邻采样点的距离{（实现中通常约定末端区间 \(\delta_N = \infty\) 或取 \(t_f - t_N\)）}。离散化后的颜色渲染公式变为：
+\begin{equation}
+   \label{eq:volume-rendering-discrete-ch8}
+   \hat{C}(\mathbf{r}) \approx \sum_{i=1}^{N} T_i \left( 1 - \exp(-\sigma_i \delta_i) \right) \mathbf{c}_i, \quad \text{其中} \quad T_i = \exp\left( - \sum_{j=1}^{i-1} \sigma_j \delta_j \right).
+\end{equation}
+这里的 \(\alpha_i = 1 - \exp(-\sigma_i \delta_i)\) 就是经典的 \textbf{Alpha 混合}权重{（且由定义有 \(T_i = \prod_{j=1}^{i-1}(1-\alpha_j)\)）}。式~\eqref{eq:volume-rendering-discrete-ch8} 是整个 NeRF 渲染管线的核心公式{，其分层采样与透射率累积过程如图~\ref{fig:nerf-volume-rendering-ch8} 所示}。由于 \(T_i\) 和 \(\alpha_i\) 的推导完全由神经网络预测出的 \(\sigma_i\) 和 \(\mathbf{c}_i\) 决定，所以整个渲染过程是\textbf{完全可微的}。这意味着我们可以通过对比渲染出的像素与真实图片的差距，利用梯度下降法反向传播来更新神经网络的参数。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    node distance=0.8cm,
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, align=center, font=\footnotesize, inner sep=5pt},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    % Camera & image plane
+    \fill[structurecolor!80!black] (0,0) circle (2.5pt) node[below=4pt, font=\footnotesize] {光心 \(\mathbf{o}\)};
+    \draw[thick, fill=second!12, draw=second!80!black] (1.3,-1.0) -- (1.6,-0.7) -- (1.6,0.9) -- (1.3,0.6) -- cycle;
+    \node[font=\scriptsize, text=second!80!black] at (1.45,-1.25) {成像平面};
+    \fill[red!75!black] (1.45,0.0) circle (2pt);
+    \node[font=\scriptsize, above=2pt] at (1.45,0.08) {像素 \((u,v)\)};
+
+    % Ray with stratified bins
+    \draw[->, thick, black!75] (0,0) -- (10.6,0) node[right, font=\footnotesize] {射线 \(\mathbf{r}(t)=\mathbf{o}+t\mathbf{d}\)};
+    \draw[dashed, gray] (2.6,-0.8) -- (2.6,0.8) node[above, font=\scriptsize, black] {\(t_n\)};
+    \draw[dashed, gray] (9.8,-0.8) -- (9.8,0.8) node[above, font=\scriptsize, black] {\(t_f\)};
+
+    % Bins & sample points
+    \foreach \x in {3.8, 5.0, 6.2, 7.4, 8.6} {
+      \draw[gray!60, dotted] (\x,-0.45) -- (\x,0.45);
+    }
+    % Object density bump
+    \fill[third!25, opacity=0.7] (5.3,-0.35) .. controls (6.0,0.65) and (7.2,0.65) .. (7.9,-0.35) -- cycle;
+    \node[font=\scriptsize, text=third!80!black] at (6.6,0.75) {物体表面高密度区（细采样加密）};
+
+    \fill[structurecolor] (3.1,0) circle (2.2pt);
+    \node[below=3pt] at (3.1,0) {$t_1$};
+    \fill[structurecolor] (4.4,0) circle (2.2pt);
+    \node[below=3pt] at (4.4,0) {$t_2$};
+    \fill[structurecolor] (5.7,0) circle (2.2pt);
+    \node[below=3pt] at (5.7,0) {$t_3$};
+    \fill[structurecolor] (6.3,0) circle (2.2pt);
+    \node[below=3pt] at (6.3,0) {$t_4$};
+    \fill[structurecolor] (6.8,0) circle (2.2pt);
+    \node[below=3pt] at (6.8,0) {$t_5$};
+    \fill[structurecolor] (7.3,0) circle (2.2pt);
+    \node[below=3pt] at (7.3,0) {$t_6$};
+    \fill[structurecolor] (9.1,0) circle (2.2pt);
+    \node[below=3pt] at (9.1,0) {$t_N$};
+    \draw[<->, thin, structurecolor] (5.7,-0.65) -- (6.3,-0.65) node[midway, below, font=\scriptsize] {\(\delta_i\)};
+
+    % Transmittance curve below
+    \begin{scope}[yshift=-2.4cm]
+      \draw[->, black!70] (2.4,0) -- (10.2,0) node[right, font=\scriptsize] {\(t\)};
+      \draw[->, black!70] (2.6,0) -- (2.6,1.25) node[above, font=\scriptsize] {\(\mathcal{T}(t)\)};
+      \draw[thick, blue!75!black] (2.6,1.0) -- (5.3,0.96) .. controls (6.1,0.90) and (6.5,0.20) .. (7.6,0.06) -- (9.8,0.04);
+      \node[font=\scriptsize, left] at (2.6,1.0) {\(1\)};
+      \node[font=\scriptsize, blue!75!black] at (4.2,1.12) {空区域：\(T_i \approx 1\)};
+      \node[font=\scriptsize, red!75!black] at (8.4,0.45) {穿过表面后迅速衰减};
+      \node[box, minimum width=2.4cm] (out) at (12.2,0.6) {Alpha 混合输出\\\(\hat{C}(\mathbf{r})=\sum_i T_i\alpha_i\mathbf{c}_i\)};
+      \draw[arrow] (10.3,0.6) -- (out.west);
+    \end{scope}
+  \end{tikzpicture}}
+  \caption{{体渲染的离散分层采样与累积透射率示意图（参考 NeRF~\cite{mildenhall2020nerf} 原理）。沿射线在 \([t_n,t_f]\) 内分层采样，粗采样定位高密度区域后由细采样加密，透射率 \(\mathcal{T}(t)\) 在穿过物体表面时急剧衰减，最终经 Alpha 混合得到像素颜色 \(\hat{C}(\mathbf{r})\)。}}
+  \label{fig:nerf-volume-rendering-ch8}
+\end{figure}
+
+\subsection{从 3D 到 4D：时间维度的引入}
+
+4D 建模在 3D 的基础上引入了时间 \(t\)。在 4D 世界模型中，场景不再是一成不变的，而是随时间发生形变或运动。为了描述这种动态，主要有两种显式的表示机制：
+
+\begin{enumerate}
+  \item \textbf{运动场/场景流（Scene Flow）与变形场（Deformation Field）}：在\textbf{规范空间（Canonical Space）}中定义一个静态的 3D 表示，然后为每个三维点定义一个位移向量或变形矩阵。例如，高斯原语的中心位置 \(\boldsymbol{\mu}_i(t) = \boldsymbol{\mu}_i + \Delta \boldsymbol{\mu}_i(t)\)，其中 \(\Delta \boldsymbol{\mu}_i(t)\) 由 MLP 预测。在动态 3DGS 中，通常还会预测协方差矩阵的旋转与缩放变化。这种方法把动态 4D 问题拆解为“静态基座 + 时序形变”。
+  \item \textbf{连续时间场（Continuous Time Field）}：将时间 \(t\) 直接作为隐式函数的一个额外输入，即 \(f(\mathbf{x}, \mathbf{d}, t) \to (\mathbf{c}, \sigma)\)。在这种范式下，网络不再假设存在一个规范空间，而是直接查询在时空坐标 \((\mathbf{x}, t)\) 处的场值。这天然支持在任意未观测的时间戳上查询场景状态。
+\end{enumerate}
+
+如第8.1.4节所述，如果时间戳只是离散帧的堆叠（比如分别训练多个独立时间的 3D 模型），则为 Pseudo-4D。连续 4D 要求场景状态 \(G(t)\) 在连续时间上定义，并通过动力学、场景流或变形场约束其演化。仅在离散帧之间做插值，仍属于 Pseudo-4D。
+
+连续 4D 依赖于上述运动场或时间场的显式建模。第8.4节将看到，D-NeRF 在规范空间中维护静态辐射场，并用变形网络把时刻 \(t\) 的观测坐标映射回规范空间；K-Planes 把时间作为维度展开，将四维时空场分解为二维平面。动态 3DGS 分为变形场、四维高斯和帧间动态传递三类。
+
+\begin{note}
+本节仅提供了理解第 8章所需的最小数学基础。关于相机标定、多视图几何（如对极约束）、三维变换群 \(SE(3)\) 的详细推导，读者可参考计算机视觉经典教材\cite{hartley2003multiple}。第2章的概率建模工具与本节的三维几何与渲染模型，共同构成了理解 3D/4D 世界模型的两个基础支柱。
+\end{note}
+
+
+\section{静态 3D 几何表征}
+
+3D 世界建模的核心问题是：如何用计算机可处理的方式表示三维场景？当前主流方法可以分为隐式连续表征（NeRF）、显式高斯表征（3DGS）和显式体素/点云表征（占据预测与 LiDAR）。本节在介绍三种范式之后，补充表示选择指南和训练目标表。
+
+\begin{table}[htbp]
+  \caption{3D 表征范式对比}
+  \label{tab:3d-paradigms-ch8}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.24\textwidth}p{0.24\textwidth}p{0.26\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{隐式连续（NeRF）} & \textbf{显式高斯（3DGS）} & \textbf{显式体素/点云（占据/LiDAR）} \\
+  \midrule
+  表示形式 & 连续函数 \(F(\mathbf{x}, \mathbf{d})\) & 三维高斯集合 & 体素栅格或无序点集 \\
+  渲染速度 & 慢（秒级） & 实时（100+ FPS） & 中等/依赖任务 \\
+  可编辑性 & 低 & 高 & 中 \\
+  几何精度 & 中（密度场间接） & 中高 & 高（体素/点直接） \\
+  内存占用 & 低 & 中 & 高 \\
+  典型应用 & 新视角合成 & 实时渲染、编辑 & 规划、占据预测、LiDAR 感知 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{隐式表征：神经辐射场（NeRF）}
+
+神经辐射场（Neural Radiance Field, NeRF）将三维场景表示为一个连续的隐式函数，通过多层感知机（MLP）将三维坐标和视角方向映射为颜色和体积密度\cite{mildenhall2020nerf}。结合第 8.2.3 节的离散体渲染公式，NeRF 的核心在于如何设计这个 MLP 网络及其输入。
+
+\begin{definition}[神经辐射场] \label{def:nerf-ch8}
+NeRF 将场景表示为
+\begin{equation}
+   F_{\Theta}: (\mathbf{x}, \mathbf{d}) \rightarrow (\mathbf{c}, \sigma),
+\end{equation}
+其中 \(\mathbf{x}=(x,y,z)\) 为空间坐标，\(\mathbf{d}\) 为视角方向，\(\mathbf{c}\) 为颜色，\(\sigma\) 为体积密度。渲染时，沿射线采样若干点，将每个点的 \((\mathbf{x}, \mathbf{d})\) 输入 MLP 得到 \((\mathbf{c}, \sigma)\)，代入第 8.2.3 节的离散 Alpha 混合公式~\eqref{eq:volume-rendering-discrete-ch8} 即可得到像素颜色\cite{mildenhall2020nerf}。
+\end{definition}
+
+\textbf{理解 NeRF 的三个关键设计}：
+
+\begin{enumerate}
+  \item \textbf{位置编码（Positional Encoding）}。神经网络天生存在“频谱偏差”，喜欢平滑的低频信号。若直接把 \((x,y,z)\) 坐标输入 MLP，网络难以恢复锐利边缘。
+  
+  因此，NeRF 就像给网络戴上了一副“放大镜”，用正弦和余弦函数把坐标映射到高维空间：
+  \begin{equation}
+     \mathrm{PE}(p) = \left( \sin(2^0 \pi p), \cos(2^0 \pi p), \ldots, \sin(2^{L-1} \pi p), \cos(2^{L-1} \pi p) \right).
+  \end{equation}
+  论文里常把这一映射写作 \(\gamma(p)\)。本书把 \(\gamma\) 留给折扣因子，这里记为 \(\mathrm{PE}(p)\)。这一步虽然简单，但让网络有了分辨高频纹理和细小几何细节的能力。
+  
+  \item \textbf{方向相关的颜色}。注意定义中的颜色 \(\mathbf{c}\) 不仅取决于位置 \(\mathbf{x}\)，还取决于观察方向 \(\mathbf{d}\)。这使得 NeRF 能够刻画“反光”或“高光”效应（从不同方向观察金属球时颜色会变）。
+  
+  \item \textbf{分层采样（Hierarchical Sampling）}。如果一条射线上均匀采样 100 个点，大部分点都在空气（空区域）里，很浪费。NeRF 设计了“粗网络+细网络”策略：粗网络先大范围撒点，算出哪一段有物质（密度 \(\sigma\) 高）；然后细网络在高密度区域加密采样，从而准确找到物体的表面边界。
+\end{enumerate}
+
+NeRF 的训练目标通常是渲染颜色与真实颜色的均方误差：
+\begin{equation}
+   \label{eq:nerf-loss-ch8}
+   \mathcal{L}_{\text{NeRF}} = \sum_{\mathbf{r}\in\mathcal{R}} \left( \|\hat{C}_{\text{coarse}}(\mathbf{r})-C(\mathbf{r})\|^2 + \|\hat{C}_{\text{fine}}(\mathbf{r})-C(\mathbf{r})\|^2 \right).
+\end{equation}
+它的优势是表征连续、内存紧凑、新视角合成质量极高；局限是每次渲染都需要进行成千上万次 MLP 前向传播，训练和渲染极慢，难以直接支持实时交互和大规模动态场景。
+
+\subsection{显式表征：3D 高斯泼溅（3DGS）}
+
+3D 高斯泼溅（3D Gaussian Splatting, 3DGS）使用一组显式的三维高斯原语（Primitives）表示场景\cite{kerbl20233dgs}。3DGS 仍用与 NeRF 同类的体积 \(\alpha\) 混合，但把连续场换成可投影的三维高斯，并用瓦片光栅化加速。
+
+\begin{note}
+\textbf{直观理解：NeRF 与 3DGS 的本质区别}
+\begin{itemize}
+  \item \textbf{NeRF} 像“发射雷达”：相机发出无数条光线，每次都要去空间里找点、查函数，算得慢，但精度极高。
+  \item \textbf{3DGS}：把三维高斯投影到图像平面后按深度混合，速度很快。
+\end{itemize}
+\end{note}
+
+\textbf{高斯原语及其参数}。每个高斯原语 \(G_i\) 包含以下属性：
+\begin{itemize}
+  \item \textbf{中心位置} \(\boldsymbol{\mu}_i \in \mathbb{R}^3\)：高斯原语在三维空间的中心。
+  \item \textbf{不透明度} \(\alpha_i \in [0, 1]\)：取值越接近 0，原语越透明；越接近 1，原语越不透明。
+  \item \textbf{协方差矩阵} \(\boldsymbol{\Sigma}_i \in \mathbb{R}^{3\times3}\)：决定高斯原语的形状和朝向。为了让神经网络好训练（因为协方差矩阵必须是半正定的），3DGS 将其拆解为两个物理量：旋转矩阵 \(R_i\)（控制倾斜角度）和缩放矩阵 \(S_i\)（控制拉长还是压扁），即 \(\boldsymbol{\Sigma}_i = R_i S_i S_i^\top R_i^\top\)。
+  \item \textbf{颜色（球谐系数）}：为了处理高光（不同角度看颜色不一样），颜色不再是固定的 RGB，而是用球谐函数（Spherical Harmonics, SH）参数化。渲染时按相机观察方向取出对应颜色。
+\end{itemize}
+
+\textbf{基于瓦片的光栅化（Tile-based Rasterization）}。这是 3DGS 能达到 100+ FPS 的关键。
+\begin{enumerate}
+  \item 首先，把没有进入相机视野的高斯原语剔除掉。
+  \item 把三维空间的高斯原语投影到二维屏幕上，变成 2D 高斯椭圆。
+  \item 把屏幕切成一个个 \(16\times16\) 像素的小格子（瓦片 Tiles）。
+  \item 每个小格子独立计算：哪些高斯原语覆盖了这个格子？然后按距离相机的远近排序。
+  \item 按顺序叠涂颜色（Alpha 混合），完成。
+\end{enumerate}
+因为每个瓦片可以交给 GPU 的不同核心并行处理，所以渲染速度极快{，其整体流水线如图~\ref{fig:3dgs-tile-rasterization-ch8} 所示}。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    stage/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                  fill=structurecolor!10, minimum width=2.2cm, minimum height=1.25cm,
+                  align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[stage] (g3d) at (0,0) {\textbf{3D 高斯集合}\\(\(\boldsymbol{\mu}_i,\boldsymbol{\Sigma}_i,\alpha_i,\text{SH}\))};
+    \node[stage, fill=second!12] (proj) at (3.2,0) {\textbf{视锥剔除与投影}\\压扁为 2D 椭圆\\覆盖瓦片索引};
+    \node[stage, fill=third!12] (tile) at (6.4,0) {\textbf{瓦片划分}\\屏幕切分为\\\(16\times 16\) 瓦片};
+    \node[stage, fill=orange!12] (sort) at (9.6,0) {\textbf{瓦片内深度排序}\\按 (瓦片 ID, 深度)\\GPU 基数排序};
+    \node[stage, fill=structurecolor!18] (blend) at (12.8,0) {\textbf{并行 Alpha 混合}\\由近及远叠加\\输出像素颜色};
+
+    \draw[arrow] (g3d) -- (proj);
+    \draw[arrow] (proj) -- (tile);
+    \draw[arrow] (tile) -- (sort);
+    \draw[arrow] (sort) -- (blend);
+
+    % Subtle tile grid illustration under tile node
+    \begin{scope}[shift={(5.85,-1.65)}]
+      \draw[step=0.28cm, gray!60, thin] (0,0) grid (1.12,0.84);
+      \fill[second!40, opacity=0.6, rotate around={20:(0.55,0.45)}] (0.55,0.45) ellipse (0.38cm and 0.2cm);
+      \node[font=\scriptsize, below=2pt] at (0.56,0) {2D 椭圆跨多个瓦片复制};
+    \end{scope}
+    \draw[dashed, gray] (tile.south) -- (6.4,-0.81);
+  \end{tikzpicture}}
+  \caption{{3DGS 基于瓦片（Tile-based）的并行光栅化流程（参考 3DGS~\cite{kerbl20233dgs} 原理）。与 NeRF 逐光线查询 MLP 不同，3DGS 将三维高斯直接投影至二维成像平面，在 \(16\times 16\) 像素瓦片内按深度并行排序并执行 Alpha 混合，从而实现 100+ FPS 实时渲染。}}
+  \label{fig:3dgs-tile-rasterization-ch8}
+\end{figure}
+
+3DGS 的训练目标结合 \(L_1\) 颜色损失和 D-SSIM 结构相似性损失，并在训练过程中进行自适应的致密化与剪枝。致密化针对视空间位置梯度较大的高斯：覆盖不足处的小高斯被克隆，覆盖范围过大的高斯被分裂。剪枝删除不透明度接近 0 的高斯，以及尺度过大的高斯。
+\begin{equation}
+   \label{eq:3dgs-loss-ch8}
+   \mathcal{L}_{\text{3DGS}} = (1-\lambda)\mathcal{L}_1 + \lambda\mathcal{L}_{\text{D-SSIM}}.
+\end{equation}
+3DGS 的核心优势是实时渲染和显式可编辑性，可以直接移动单个高斯原语；局限是内存占用随原语数量急剧增长，且缺乏显式的物理表面，难以直接用于自动驾驶的碰撞检测。
+
+\subsection{离散表征：占据栅格与点云}
+
+占据预测将三维空间离散化为体素（类似均匀划分的立方体单元），每个体素预测占用状态和语义类别。与 NeRF/3DGS 关注“视觉上好不好看”不同，占据预测关注的是\textbf{物理上这里有没有障碍物}，因此它是自动驾驶规划和安全验证的核心。
+
+其典型训练目标是逐体素的二元交叉熵或语义交叉熵：
+\begin{equation}
+   \label{eq:occupancy-loss-ch8}
+   \mathcal{L}_{\text{occ}} = -\sum_{v\in\mathcal{V}} \left[ y_v \log \hat{y}_v + (1-y_v)\log(1-\hat{y}_v) \right],
+\end{equation}
+其中 \(y_v\) 为真实占用标签，\(\hat{y}_v\) 为预测占用概率。语义占据则扩展为多类别交叉熵。
+
+LiDAR 点云提供与传感器对齐的精确三维几何，通常与占据预测结合使用。UniScene 以占据栅格为统一中间表征，先通过占据扩散 Transformer 生成语义占据，再用高斯泼溅渲染语义图与深度图，为视频生成提供条件；LiDAR 则走占据上的稀疏建模\cite{li2025uniscene}。这一路线说明：占据栅格可以作为几何与多模态生成之间的“枢纽”。
+
+\begin{remark}
+第11章将展开 Drive-OccWorld、OccTENS\cite{jin2026occtens} 和 UniScene 的生成机制，以及它们与规划的耦合。在几何表征这一层，占据栅格和点云提供完整的空间占用信息（占用或空闲），外观保真度由后续渲染负责。
+\end{remark}
+
+\subsection{表征选择与训练目标}
+
+面对具体任务，选择 3D 表征需要同时考虑几何精度、实时性、标注成本、可编辑性和下游接口。表~\ref{tab:representation-selection-ch8} 给出定性指南，表~\ref{tab:training-objectives-3d4d-ch8} 汇总常用训练目标。
+
+\begin{table}[htbp]
+  \caption{3D/4D 表征选择指南}
+  \label{tab:representation-selection-ch8}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.18\textwidth}p{0.18\textwidth}p{0.18\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{任务需求} & \textbf{优先表征} & \textbf{理由} & \textbf{主要代价} & \textbf{典型场景} \\
+  \midrule
+  高保真新视角 & NeRF / 3DGS & 渲染质量高 & 训练/内存成本 & 数字孪生、MR \\
+  实时交互渲染 & 3DGS & 渲染速度快 & 内存随高斯数增长 & 闭环仿真、VR \\
+  规划与安全验证 & 占据栅格 & 几何完整、语义明确 & 标注成本高 & 自动驾驶 \\
+  传感器对齐感知 & 点云 & 与 LiDAR 一致 & 稀疏无序 & 自动驾驶感知 \\
+  对象级推理 & 4D 场景图 & 结构化、可查询 & 图构建复杂 & 机器人操作、语言交互 \\
+  动作条件 4D 预测 & 占据/潜在几何 & 支持干预与反事实 & 动作标注稀缺 & 具身决策 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+  \caption{3D/4D 几何世界模型的常用训练目标}
+  \label{tab:training-objectives-3d4d-ch8}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.28\textwidth}p{0.28\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{目标类型} & \textbf{数学形式} & \textbf{作用} & \textbf{典型表征} \\
+  \midrule
+  重建损失 & \(\|o-\hat{o}\|^2\) 或感知损失 & 从观测恢复外观 & NeRF、3DGS、4DGS \\
+  渲染损失 & 3DGS 用 \((1-\lambda)\mathcal{L}_1 + \lambda\mathcal{L}_{\text{D-SSIM}}\)；NeRF 用颜色均方误差 & 新视角合成质量 & 3DGS、NeRF \\
+  占据损失 & 二元/多类交叉熵 & 几何占用与语义 & 占据栅格 \\
+  预测损失 & \(\|G_{t+1}-\hat{G}_{t+1}\|^2\) & 未来几何预测 & 4D 占据、4DGS 预测 \\
+  动作条件损失 & \(-\log p(G_{t+1}\mid G_{\le t},a_{\le t})\) & 动作后果建模 & 动作条件 4D 预测 \\
+  物理约束损失 & 质量/动量/接触/重力约束 & 物理一致性 & 4D 动态 \\
+  对抗/分布损失 & GAN/扩散/流匹配 & 生成分布匹配 & 4D 生成 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{动态 4D 世界建模}
+
+4D 几何世界建模在 3D 表征的基础上引入时间维度。本节将其组织为四个层面：\textbf{4D 重建}、\textbf{4D 生成与时空一致性}、\textbf{动作条件 4D 预测}、\textbf{重建与生成的融合趋势}。与静态 3D 相比，4D 建模不仅要回答“这里有什么”，还要回答“它将如何随时间演化”。
+
+\subsection{4D 重建：动态 NeRF 与动态 3DGS}
+
+4D 重建的目标是从多视角视频或单目视频中恢复动态三维场景。核心困难是场景中的物体在运动、相机也在运动，需要同时估计静态结构、动态物体的运动和相机位姿。根据底层表征的不同，当前 4D 重建主要分为两大主线：\textbf{动态 NeRF（变形场、高维切片、平面分解等）} 与 \textbf{动态 3DGS（变形场与 4D 高斯）}。
+
+\textbf{主线一：动态 NeRF}。
+早期的 4D 重建主要依赖 NeRF 的变体。核心思路包括把时间 \(t\) 作为额外输入的连续时间场、规范空间加变形场，以及把 4D 时空映射到低维平面。连续时间场的典型流程是：在时刻 \(t\) 沿着相机射线采样，将空间点 \((x,y,z)\) 和时间 \(t\) 一起送入 MLP 查询颜色和密度。
+\begin{itemize}
+  \item \textbf{变形场范式（D-NeRF）}：D-NeRF 学习一个规范的静态辐射场。变形网络把时刻 \(t\) 的观测点映回规范空间：由 \((x,t)\) 预测位移 \(\Delta x\)，再在规范坐标 \(x+\Delta x\) 上查询颜色和密度\cite{dnerf2021}（如图~\ref{fig:dnerf-deformation-ch8} 所示）。其优点是保证了时序体积一致性，但在场景拓扑发生剧烈变化时可能失效。
+  \item \textbf{高维超空间（HyperNeRF）}：为了解决剧烈形变问题，HyperNeRF 为每个输入学习 ambient 坐标，把三维场景提升到更高维超空间。拓扑变化通过在该超空间中切片来表示。这使得原本在 3D 空间中相交的物体（如切开苹果的两半），在更高维空间中可以被“拉开”从而独立建模\cite{hypernerf2021}。
+  \item \textbf{低秩张量分解（K-Planes / HexPlane）}：直接处理稠密的四维体素（Voxel）需要极大的内存。K-Planes 和 HexPlane 借用矩阵分解的思想，将 4D 时空场分解为多个 2D 平面（如 \(xy\) 空间面、\(xt\) 时间面、\(yt\) 时间面等）。查询时，坐标先投影到各个平面并做双线性插值。K-Planes 将六个平面的特征向量做哈达玛积，得到该时空点的 4D 特征；HexPlane 将成对平面的特征逐元素相乘，再把三组结果拼接后做线性组合\cite{kplanes2023, hexplane2023}。这种方法在保留时空连续性的同时，极大地降低了内存占用和训练时间。
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.4cm, minimum height=1.1cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[box, fill=gray!15] (in) at (0,0) {时空采样点\\\((\mathbf{x}, t)\)};
+    \node[box, fill=second!15] (def) at (3.4,0) {\textbf{变形网络 \(\Psi_t\)}\\预测位移 \(\Delta\mathbf{x}\)};
+    \node[box, fill=third!15] (canon) at (7.8,0) {\textbf{规范静态 NeRF \(\Psi_x\)}\\查询 \((\mathbf{x}+\Delta\mathbf{x}, \mathbf{d})\)};
+    \node[box, fill=structurecolor!15] (out) at (11.8,0) {\textbf{可微体渲染}\\输出像素 \(\hat{C}(\mathbf{r}, t)\)};
+
+    \draw[arrow] (in) -- (def);
+    \draw[arrow] (def) -- node[above, font=\scriptsize] {\(\mathbf{x}'=\mathbf{x}+\Delta\mathbf{x}\)} (canon);
+    \draw[arrow] (canon) -- node[above, font=\scriptsize] {\((\mathbf{c},\sigma)\)} (out);
+
+    \node[font=\scriptsize, text=black!70, below=0.25cm of def] {当 \(t=0\) 时 \(\Delta\mathbf{x}=\mathbf{0}\)};
+    \node[font=\scriptsize, text=black!70, below=0.25cm of canon] {共享静态规范空间（Canonical Space）};
+  \end{tikzpicture}}
+  \caption{{D-NeRF 的变形场范式流程（参考 D-NeRF~\cite{dnerf2021} 原理）。模型将动态场景解耦为变形网络 \(\Psi_t\) 与规范空间静态辐射场 \(\Psi_x\)：任意时刻 \(t\) 的采样点先映射到规范坐标 \(\mathbf{x}+\Delta\mathbf{x}\)，再查询颜色与体积密度并执行体渲染。}}
+  \label{fig:dnerf-deformation-ch8}
+\end{figure}
+
+动态 NeRF 的优势是表征连续、内存相对紧凑、天然支持在任意未观测时间戳查询；但其逐光线采样的渲染机制依然极慢，难以满足实时交互和闭环仿真需求。
+
+\textbf{主线二：动态 3DGS}。
+基于 3DGS 的动态场景重建是目前的主流，可以归为三类\cite{lian2025dynamic3dgs}：变形场、时空四维高斯体、帧间动态传递{（如图~\ref{fig:dynamic-3dgs-taxonomy-ch8} 与表~\ref{tab:4d-reconstruction-categories-ch8} 所示）}。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=3.4cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    arrow/.style={->, thick, black!70}
+  ]
+    % (a) Deformation field
+    \begin{scope}[xshift=-4.6cm]
+      \node[font=\bfseries\footnotesize, structurecolor] at (0, 2.7) {(a) 变形场（规范+偏移）};
+      \node[box] (a1) at (0, 1.5) {规范空间 3DGS\\\((\boldsymbol{\mu}_i, R_i, S_i)\)};
+      \node[box, fill=second!15] (a2) at (0, -0.1) {变形网络 \(\mathcal{D}(\mathbf{x}, t)\)\\输出 \(\Delta\boldsymbol{\mu}_i, \Delta R_i, \Delta S_i\)};
+      \node[box, fill=third!12] (a3) at (0, -1.7) {时刻 \(t\) 渲染场景 \(G(t)\)};
+      \draw[arrow] (a1) -- (a2);
+      \draw[arrow] (a2) -- (a3);
+    \end{scope}
+
+    % (b) 4D Gaussians
+    \begin{scope}[xshift=0cm]
+      \node[font=\bfseries\footnotesize, structurecolor] at (0, 2.7) {(b) 时空四维高斯体};
+      \node[box, fill=orange!15] (b1) at (0, 1.5) {4D 高斯原语集合\\定义于 \((x,y,z,t)\)};
+      \node[box, fill=second!15] (b2) at (0, -0.1) {沿时间轴 \(t\) 切片\\条件高斯投影（Slicing）};
+      \node[box, fill=third!12] (b3) at (0, -1.7) {时刻 \(t\) 3D 高斯切片 \(G(t)\)};
+      \draw[arrow] (b1) -- (b2);
+      \draw[arrow] (b2) -- (b3);
+    \end{scope}
+
+    % (c) Frame-to-frame propagation
+    \begin{scope}[xshift=4.6cm]
+      \node[font=\bfseries\footnotesize, structurecolor] at (0, 2.7) {(c) 帧间动态传递};
+      \node[box] (c1) at (0, 1.5) {第 \(t-1\) 帧高斯 \(G_{t-1}\)};
+      \node[box, fill=second!15] (c2) at (0, -0.1) {相邻帧运动估计/局部刚性\\更新位置与旋转};
+      \node[box, fill=third!12] (c3) at (0, -1.7) {第 \(t\) 帧高斯 \(G_t\)};
+      \draw[arrow] (c1) -- (c2);
+      \draw[arrow] (c2) -- (c3);
+    \end{scope}
+  \end{tikzpicture}}
+  \caption{{动态 3DGS 的三类主流方法架构对比（参考动态 3DGS 综述~\cite{lian2025dynamic3dgs}）。三类方法分别通过“规范空间+变形偏移”、“4D 高斯时间切片”与“帧间运动逐步传递”将静态 3DGS 扩展至 4D 动态建模。}}
+  \label{fig:dynamic-3dgs-taxonomy-ch8}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{4D 重建中动态 3DGS 的三类主流方法}
+  \label{tab:4d-reconstruction-categories-ch8}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.20\textwidth}p{0.24\textwidth}p{0.18\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{类型} & \textbf{运动表示} & \textbf{核心思想} & \textbf{优势} & \textbf{局限} \\
+  \midrule
+  变形场 & 每个高斯原语的位移/旋转/缩放偏移 & 在规范空间定义高斯，用 MLP 预测时刻 \(t\) 的变形 & 表示紧凑，适合连续运动 & 大变形和拓扑变化难处理 \\
+  时空四维高斯体 & 高斯原语定义在 \((x,y,z,t)\) 四维空间 & 4D 高斯直接参数化，推理时沿时间轴切片得到 3D 高斯 & 表达能力强，支持连续时间查询 & 存储和计算成本高 \\
+  帧间动态传递 & 相邻帧之间的运动传递 & 学习帧间对应关系，逐步传播高斯状态 & 适合稀疏帧输入 & 长时累积误差，依赖帧间对齐 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{方法一：变形场（Deformation Field）}。这是最经典的做法。系统首先在某个“规范时刻（通常是第 0 帧）”建立标准的 3DGS 场景；然后训练一个变形 MLP，输入是“空间坐标 \(x,y,z\) + 时间 \(t\)”，输出是“位移增量 \(\Delta x, \Delta y, \Delta z\) 以及协方差的旋转/缩放增量”。渲染时，根据查询时刻 \(t\) 的位移，按位移把高斯原语变换到查询时刻。其公式为：
+\begin{equation}
+   \label{eq:4dgs-ch8}
+   G_i(\mathbf{x},t) = \exp\left(-\frac{1}{2}(\mathbf{x}-\boldsymbol{\mu}_i(t))^\top \boldsymbol{\Sigma}_i(t)^{-1}(\mathbf{x}-\boldsymbol{\mu}_i(t))\right),
+\end{equation}
+其中 \(\boldsymbol{\mu}_i(t)\) 和 \(\boldsymbol{\Sigma}_i(t)\) 由变形场预测。Sparse4DGS 处理稀疏帧动态重建：它用变形网络和规范高斯场，并以纹理感知的形变正则和纹理感知的规范场优化约束训练，实验在 NeRF-Synthetic、HyperNeRF、NeRF-DS 和 iPhone-4D 上\cite{shi2026sparse4dgs}。
+
+\textbf{方法二：时空四维高斯体（4D Gaussian）}。不再把时间当成外部条件，而是直接把高斯椭球定义在四维时空 \((x,y,z,t)\) 中。渲染时，直接对 4D 椭球沿时间轴切片，得到的切片就是一个标准的 3D 高斯椭球。Anchored 4DGS 使用 4D 锚点技术来高效管理这些 4D 原语，解决了纯 4D 高斯参数爆炸的问题\cite{anchored4dgs2025}。
+
+\textbf{方法三：帧间动态传递（Frame-to-Frame Propagation）}。不显式建立规范空间，而是从第 1 帧开始，学习相邻帧之间的运动场（类似光流）。把上一帧高斯传递到下一帧。
+
+\subsection{4D 生成与时空一致性}
+
+4D 生成的目标不是从已有观测恢复动态场景，而是根据文本、图像或视频条件\textbf{合成动态三维场景}。目前主流的技术路线可以概括为三大类：
+
+\begin{itemize}
+  \item \textbf{基于优化的 4D 生成（SDS 蒸馏）}：不需要 4D 训练数据。\textbf{4D-fy} 先初始化一个 4D 表示，再从各个角度和各个时间点渲染出图片，用混合 SDS 交替结合 Stable Diffusion、MVDream 和 Zeroscope 来优化该表示\cite{fourdfy2024}。这种方法的优点是无需 4D 数据集，缺点是极其耗时（每个场景需优化数小时）。Consistent4D 也按场景优化：它用三维感知图像扩散模型的 SDS 监督，为每个单目视频单独训练动态神经辐射场\cite{consistent4d2024}。
+  \item \textbf{前馈 4D 生成（Feed-forward）}：直接训练一个大网络，输入一张图或一段视频，前向传播一次直接输出 4D 表示。L4GM 输入单目视频，一次前向输出逐帧三维高斯\cite{ren2024l4gm}。
+  \item \textbf{视频先验驱动的 4D 生成}：视频先验路线先生成多视角视频，再重建为 4D。\textbf{SV4D} 先生成多视角、多帧的 2D 视频，再重建为动态神经辐射场\cite{sv4d2025}。\textbf{Diffusion4D} 在得到环绕视角后，用 4D Gaussian Splatting 构建 4D 资产\cite{diffusion4d2024}。
+\end{itemize}
+
+\begin{remark}
+需要区分产品侧的引擎场景构建与本章的几何世界模型。2026 年 12 月，OpenAI 报告 GPT-Ada 可搭建可编辑的三维角色与场景：两款可玩游戏在 Unreal Engine 中完成，公开页面还给出了 Unity 和 Blender 中的示例。CRITTERZ 演示了滑翔，Bite Size Town 演示了物体破碎\cite{openai2026gptadagames}。Blender 拉力赛车场景属于 Voyager 候选模型，应与 GPT-Ada 演示分开阅读\cite{openai2026voyager}。公开演示中的场景由网格、纹理、材质和物理资产组成，属于引擎侧的场景构建。本章讨论的 3D/4D 世界模型学习几何状态及其随时间的演化，并接受动作条件预测。引擎场景可以作为几何模型的数据来源或渲染前端。
+\end{remark}
+
+\begin{table}[htbp]
+  \caption{4D 生成的路线与条件控制类型}
+  \label{tab:4d-generation-conditions-ch8}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.32\textwidth}p{0.40\textwidth}}
+  \toprule
+  \textbf{路线/条件} & \textbf{输入形式} & \textbf{典型代表与机制} \\
+  \midrule
+  SDS 蒸馏路线 & 文本、单目视频 & 4D-fy：用混合 SDS 交替结合图像、3D-aware 与视频扩散模型；Consistent4D：用 SDS 对每个单目视频单独优化动态神经辐射场 \\
+  前馈生成路线 & 单张参考图像、单目视频 & L4GM：单目视频一次前向输出逐帧三维高斯 \\
+  视频先验路线 & 单目视频或参考图像，以及目标相机轨迹 & SV4D：先生成多视角视频，再重建为 4D \\
+  物理属性条件 & 深度、运动与仿真轨迹 & Phys4D：用深度、运动、扭曲一致性和仿真四维轨迹对齐来约束训练 \\
+  动作条件 & 机器人指令、自车控制量 & Drive-OccWorld：用动作序列驱动 4D 演化 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{definition}[时空一致性损失] \label{def:st-consistency-ch8}
+4D 生成面临的最大难点是“时间闪烁”和“几何穿模”。给定 4D 场景表征 \(\{G_i(\mathbf{x},t)\}\)，时空一致性损失可以写为：
+\begin{equation}
+   \label{eq:st-loss-ch8}
+   \mathcal{L}_{\text{ST}} = \lambda_1\mathcal{L}_{\text{geom}} + \lambda_2\mathcal{L}_{\text{motion}} + \lambda_3\mathcal{L}_{\text{appear}},
+\end{equation}
+其中：\(\mathcal{L}_{\text{geom}}\) 惩罚不同视角下深度图的剧烈跳变（防止前后帧形状突变）；\(\mathcal{L}_{\text{motion}}\) 约束光流与场景流的一致性（防止非物理运动）；\(\mathcal{L}_{\text{appear}}\) 惩罚相邻时间步的颜色突变（防止闪烁）。
+\end{definition}
+
+\subsection{动作条件 4D 预测}
+
+4D 预测是世界模型区别于 4D 重建/生成的关键能力：\textbf{给定历史几何和动作，预测未来的几何状态}。形式化目标为 \(p(G_{t+1:t+H} \mid G_{\le t}, a_{\le t})\)。没有动作条件，模型只能做“外推”；有动作条件，模型才能做“如果向左打方向盘，我会撞到路沿吗”的反事实预测。
+
+\textbf{动作如何注入 4D 几何网络？} 这是动作条件 4D 预测的关键步骤。
+\begin{enumerate}
+  \item \textbf{输入拼接}：最直接的方式。把动作向量（如 \(a_t = [v, \delta]\) 速度与转向角）通过多层感知机（MLP）投影为一个 Token，直接拼接到 4D 场景特征序列的最前面，或者加到当前的高斯原语参数上。
+  \item \textbf{参数调制（FiLM/AdaLN）}：动作不直接改变几何坐标，而是通过特征调制注入动作。动作向量被映射为缩放参数 \(\gamma(a_t)\) 和偏移参数 \(\beta(a_t)\)，作用在中间特征层上：\(h' = \gamma(a_t) \odot h + \beta(a_t)\)。这样，不同的动作会“调制”出不同的未来场景演化方向。
+  \item \textbf{条件递归}：把动作作为状态空间方程中的外部控制输入。例如在占据栅格的演化中，自车网格位置的偏移直接由动作物理计算得出，而周围其他车辆的网格更新则依赖学习到的神经网络。
+\end{enumerate}
+
+\textbf{训练监督与评测接口}：
+\begin{itemize}
+  \item \textbf{预测损失}：\(L_2\) 误差约束未来几秒内的占据栅格或点云。
+  \item \textbf{场景流约束}：预测的 3D 运动矢量应与相邻帧点云配准得到的场景流一致。
+  \item \textbf{反事实误差}：在同一个起点，分别输入“直行”和“左转”，评估预测出的未来几何是否发生了符合物理规律的显著差异。如果不管输入什么动作，预测结果都一样，说明模型忽略了动作。
+\end{itemize}
+
+\textbf{代表工作}：
+在驾驶场景中，\textbf{Drive-OccWorld} 将速度、转向角、轨迹和命令注入 4D 占据世界模型。由自车位姿变换得到的仿射参数 \((\gamma^e,\beta^e)\) 调制历史鸟瞰特征，动作再经条件交叉注意力进入世界解码器\cite{yang2025driveoccworld}。
+在具身场景中，\textbf{X-WAM} 提出了异步去噪机制：机器人在执行动作时，不需要等待高清视频完全生成，而是用较少步数快速解码动作（高频控制），用完整步数生成高保真视频（低频显示）\cite{guo2026xwam}。X-WAM 联合预测多视角未来 RGB、深度、本体感觉状态和动作。深度是单侧分支。它不输出占据栅格或三维高斯。
+
+\subsection{重建与生成的融合趋势}
+
+4D 重建（Recover）和 4D 生成（Hallucinate）在传统上是两个独立任务。但 2025 年以来，学术界出现了显著的“融合趋势”：\textbf{用生成模型来辅助重建，用重建模型来锚定生成}。
+
+具体的融合路径包括：
+\begin{itemize}
+  \item \textbf{先生成，再重建（Generation then Reconstruction）}：对于视角覆盖极差的自动驾驶数据（比如只有前视摄像头），先用 4D 生成模型补全后方车流，生成多视角视频，再用 4DGS 或 Occupancy 将整个场景高保真地重建出来。
+  \item \textbf{边重建，边生成（Reconstruction with Generative Priors）}：在优化 4D 场景时，如果某些视角完全没有观测，未观测区域变得模糊。此时引入视频生成模型（如扩散模型）作为先验，对未观测区域提供监督信号，使得重建结果更具真实感。
+  \item \textbf{统一的 4D 原生大模型}：AETHER 等统一框架尝试用同一个网络同时完成“给定观测恢复场景（重建）”和“给定轨迹生成新场景（生成）”，打破了两种任务之间的表征鸿沟\cite{aether2025}。
+\end{itemize}
+
+\begin{remark}
+重建—生成融合是一个活跃的研究前沿。读者在阅读相关文献时，应区分模型是“真融合”（共享 4D 表征空间、联合优化损失函数）还是“假融合”（仅把生成视频当作静态图像序列交给 4DGS 重建）。后者往往无法解决大视角形变和长时间一致性。
+\end{remark}
+
+\section{结构化与统一表示}
+
+纯几何表征回答“空间如何被占据”，但不直接回答“场景中有哪些对象、它们之间是什么关系”。为了让 4D 世界模型不仅“看得见”还能“看得懂”，本节介绍三种结构化与统一化路径：4D 全景场景图、DynamicVerse/AETHER 统一框架，以及几何与语义的融合。
+
+\subsection{结构化表示：4D 全景场景图}
+
+4D 全景场景图（4D Panoptic Scene Graph）将动态场景解析为对象、属性和关系，并赋予时间维度\cite{yang2023psg4d}。它提供了一种高度结构化的语义接口，非常适合语言驱动的具身交互。
+
+\textbf{为什么需要“全景（Panoptic）”？}
+在计算机视觉中，“全景”意味着模型不仅要识别可数的前景实例（Things，如车、行人、杯子），还要识别不可数的背景区域（Stuff，如道路、天空、草地）。传统的 3D 场景图往往只关注前景物体，而 4D 全景场景图要求对场景中的每一个像素/体素进行完整的时空语义划分。
+
+\begin{definition}[4D 全景场景图] \label{def:4d-psg-ch8}
+4D 全景场景图将动态场景表示为时空图 \(G=(V,E,T)\)：
+\begin{itemize}
+  \item \(V\) 为节点集合，包含物体节点（Things，如车）和背景区域节点（Stuff，如路面）。每个节点带有属性（类别、三维位置、外观特征）；
+  \item \(E\) 为边集合，表示节点间的时空关系，如空间关系（“位于前方”、“左侧”）、运动关系（“正在超越”、“跟随”）、交互关系（“被遮挡”、“依附于”）；
+  \item \(T\) 为时间维度，节点和边随时间 \(t\) 发生状态演化（例如，\(t\) 时刻 A 遮挡 B，\(t+1\) 时刻 B 遮挡 A）。
+\end{itemize}
+\end{definition}
+
+\textbf{4D-PSG 的构建流程}：
+PSG4DFormer 的输入是 RGB-D 或点云序列。其内部逻辑包含以下步骤：
+\begin{enumerate}
+  \item \textbf{4D 全景分割与跟踪}：对输入序列做全景分割与跟踪，得到三维 mask tubes，并为同一个实体分配全局追踪 ID。
+  \item \textbf{关系预测}：用时空 Transformer 根据这些三维管道预测物体之间的关系。
+\end{enumerate}
+
+\textbf{应用示例}：在家庭服务机器人场景中，用户发出指令“帮我找到 5 分钟前放在桌子上、后来被杯子遮挡的苹果”。传统的稠密几何表征（如 3DGS）无法直接回答这种复杂的逻辑查询。而 4D-PSG 可以通过查询图中的节点属性（“苹果”）、边关系（“被杯子遮挡”的时间区间），迅速定位目标的当前 3D 坐标。这正是 4D-PSG“结构化、可查询”的核心价值。
+
+\subsection{统一框架：DynamicVerse 与 AETHER}
+
+在追求通用 4D 世界模型的道路上，学术界探索了两条完全不同的统一化路线：DynamicVerse 侧重于\textbf{数据与物理尺度的基建}，AETHER 侧重于\textbf{重建、预测与规划的统一算法框架}。
+
+\textbf{DynamicVerse：物理尺度多模态 4D 数据引擎}。
+互联网视频大多缺乏真实的物理尺度，且没有精准的相机位姿和 4D 标注。NeurIPS 2025 的 DynamicVerse 旨在解决缺少带物理尺度的 4D 数据这一问题\cite{wen2025dynamicverse}。它的核心机制是：
+\begin{itemize}
+  \item \textbf{尺度恢复与窗口化 BA（Bundle Adjustment）}：利用大型视觉和几何模型提取特征，通过滑动窗口的全局优化（Window Bundle Adjustment），在长视频序列中同时校正相机轨迹和物体 3D 坐标，从而恢复度量尺度（Metric Scale）。
+  \item \textbf{多模态标注生成}：将 4D 几何与实例级掩码（Instance Masks）和密集字幕（Dense Captions）对齐。输出的是一个包含 4D 点云、相机内外参、物体运动轨迹和文本描述的“全能”数据格式。
+\end{itemize}
+DynamicVerse 不直接做决策，它是“底层数据基建”：先把真实世界数字化为可靠的 4D 资产，作为下游预测和决策模型的高质量训练集。
+
+\textbf{AETHER：几何感知的统一动作与规划框架}。
+ICCV 2025 的 AETHER 则在算法层面提出了“任务交错特征学习”（Task-interleaved Feature Learning）\cite{aether2025}。
+传统方法通常把重建（Reconstruction）、预测（Prediction）和规划（Planning）拆分成三个独立的网络分别训练。AETHER 发现，这三者可以共享同一个特征空间：
+\begin{itemize}
+  \item \textbf{重建任务}强迫网络理解几何结构和外观细节（“世界是什么样”）；
+  \item \textbf{预测任务}强迫网络理解动力学和动作条件（“世界将如何变”）；
+  \item \textbf{规划任务}强迫网络将预测与目标进行对比，寻找最优动作序列（“我怎么改变世界”）。
+\end{itemize}
+AETHER 将相机的 6-DoF 轨迹作为统一动作空间，输入到一个共享的 Transformer 骨干网络中，通过交错执行这三种任务的损失函数，让特征在“看”、“想”和“做”之间互相促进（如图~\ref{fig:aether-unified-ch8} 所示）。这种设计使几何表征能够支持动作条件预测与规划。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.8cm, minimum height=0.95cm,
+                align=center, font=\footnotesize},
+    core/.style={rectangle, rounded corners, draw=second!85!black, thick,
+                 fill=second!15, minimum width=3.4cm, minimum height=3.2cm,
+                 align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    % Inputs (left)
+    \node[box, fill=gray!12] (in1) at (-4.5, 1.1) {视频观测序列\\（RGB 帧）};
+    \node[box, fill=gray!12] (in2) at (-4.5, 0.0) {6-DoF 相机轨迹\\（几何动作空间）};
+    \node[box, fill=gray!12] (in3) at (-4.5, -1.1) {起始帧 + 目标视角\\（规划条件）};
+
+    % Unified Backbone (center)
+    \node[core] (core) at (0, 0) {\textbf{统一几何感知}\\\textbf{Transformer 骨干}\\[4pt]{\scriptsize 任务交错特征学习}\\{\scriptsize (Task-Interleaved Learning)}\\{\scriptsize 合成数据预训练 \(\to\) 真实零样本}};
+
+    % Outputs (right)
+    \node[box, fill=third!15] (out1) at (4.7, 1.1) {\textbf{任务 1：4D 动态重建}\\稠密深度 + 相机位姿};
+    \node[box, fill=orange!15] (out2) at (4.7, 0.0) {\textbf{任务 2：动作条件预测}\\沿轨迹生成未来视频};
+    \node[box, fill=structurecolor!15] (out3) at (4.7, -1.1) {\textbf{任务 3：目标条件规划}\\生成可达路径与视觉轨迹};
+
+    \draw[arrow] (in1.east) -- (core.west |- in1);
+    \draw[arrow] (in2.east) -- (core.west |- in2);
+    \draw[arrow] (in3.east) -- (core.west |- in3);
+
+    \draw[arrow] (core.east |- out1) -- (out1.west);
+    \draw[arrow] (core.east |- out2) -- (out2.west);
+    \draw[arrow] (core.east |- out3) -- (out3.west);
+  \end{tikzpicture}}
+  \caption{{AETHER 重建—预测—规划统一架构示意图（参考 AETHER~\cite{aether2025} Figure~1 原理）。三个任务共享同一几何感知 Transformer 骨干，以 6-DoF 相机轨迹作为统一几何动作空间，通过任务交错特征学习在“看（重建）、想（预测）、做（规划）”之间实现协同增强。}}
+  \label{fig:aether-unified-ch8}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{DynamicVerse 与 AETHER 的定位对比}
+  \label{tab:dynamicverse-aether-ch8}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.38\textwidth}p{0.38\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{DynamicVerse} & \textbf{AETHER} \\
+  \midrule
+  核心定位 & 物理尺度 4D 数据引擎 & 几何感知统一重建—预测—规划 \\
+  解决痛点 & 缺乏真实尺度、4D标注和高质位姿 & 任务割裂导致各模块特征无法共享 \\
+  核心机制 & 窗口全局优化 + 多模态特征对齐 & 任务交错特征学习 + 相机轨迹动作空间 \\
+  动作接口 & 弱（侧重离线数据生成） & 强（6-DoF 相机轨迹驱动预测与规划） \\
+  主要贡献 & 为世界模型提供高质量的 4D 底层数据 & 证明重建、预测和规划能在同一网络相互促进 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{几何—语义融合}
+
+单一几何表征难以同时满足高保真渲染、精确几何和语义查询的需求。如果把 3DGS 比作“逼真的蜡像”，4D 场景图比作“带说明书的骨架”，那么几何—语义融合就是把说明书直接写进蜡像里，让模型既能“看到”外观，又能“理解”意义。当前主要有三条融合路线：
+
+\textbf{路线一：3DGS + 场景图（让高斯带上类别标签）}。
+3DGS 虽然渲染快，但其测试场景里通常有 100 万到 500 万个高斯原语，这些点本身没有对象级别的语义归属。\textbf{Gaussian Grouping} 提出了一种把跨视角关联后的 SAM 掩码监督到 3D 高斯的方法\cite{gaussiangrouping2024}。
+具体做法是：
+\begin{enumerate}
+  \item 在训练 3DGS 时，额外让每个高斯原语学习一个 16 维身份编码；
+  \item 把身份编码渲染成二维身份图，再与跨视角关联后的 SAM 实例掩码分类对齐；
+  \item 加上三维邻域一致性正则，避免同一物体内部的身份编码互相冲突。
+\end{enumerate}
+通过这种方式，3D 空间中的高斯被成功绑定上了对象 ID（如“这 5 万个高斯属于杯子 A”）。这使得 3DGS 场景不仅能渲染，还能进行对象级的删除、复制、移动等编辑操作，直接与下游的对象级规划接口对接。
+
+\textbf{路线二：占据栅格 + 语言（为空间铺上语义地毯）}。
+占据栅格（Occupancy）是自动驾驶规划的基础。传统的占据预测只输出 0（空闲）或 1（占用）。\textbf{OpenOccupancy} 是语义占据评测基准，用来比较每个体素的语义类别预测。网络输出 18 类：1 个 empty 加 17 个语义类。占用体素使用 nuScenes lidarseg 的语义标签；其中 0 是 noise，评测中通常忽略，并不等于 empty。1、2、4、7、11 分别对应障碍物、自行车、汽车、行人和可行驶路面\cite{openoccupancy2023}。这种稠密的语义占据场，使得自动驾驶系统可以查询“找到前方 10 米内所有属于‘可行驶区域’的体素”，为基于自然语言指令的高层规划（如“开到右边的车道上”）提供了直接的空间数据支持。
+
+\textbf{路线三：几何 + 视觉基础模型特征（给 3D 世界装上一本开放词汇字典）}。
+如果机器人在用户家里看到了训练数据里从未出现过的“皮卡丘玩偶”，基于固定类别的模型会直接忽略它。为了让 3D 模型具备开放词汇（Open-Vocabulary）能力，研究者将 CLIP\cite{radford2021clip}、DINOv2\cite{oquab2024dinov2} 提取的语义特征投影到 3D 空间中。
+\begin{itemize}
+  \item \textbf{隐式特征场（CLIP-Fields）}：训练一个小型神经网络，输入是三维坐标 \((x,y,z)\)，输出是该点在 CLIP 空间中的语义向量。渲染时，可以直接用文本的 CLIP 向量与 3D 坐标的 CLIP 向量计算余弦相似度，实现“用任意文字寻找 3D 场景中的物体”\cite{clipfields2023}。
+  \item \textbf{显式点云对齐（OpenScene）}：将 3D 点云投影到多视角 2D 图像，提取 CLIP 特征并融合回 3D 点云。在推理时，使用文本特征检索点云，实现零样本的 3D 语义分割与查询\cite{openscene2023}。
+  \item \textbf{多模态融合（ConceptFusion）}：更进一步，不仅融合图像特征，还融合音频、文本等多模态信息。比如机器人在听到“吸尘器在响”，通过音频特征在 3D 地图中定位到正在运转的吸尘器\cite{conceptfusion2023}。
+\end{itemize}
+
+这些融合路线的共同目标是：让几何世界模型不仅“知道空间里有什么”，还能通过自然语言“理解空间里的东西是什么、能用来做什么”。第10章具身操作中的对象级规划和第11章自动驾驶中的结构化场景理解，都会依赖这一融合层。
+
+\section{评测接口与开放挑战}
+
+3D/4D 几何世界模型的评测需要覆盖比视觉质量更多的维度。在视频生成中，我们常用 FVD 或 PSNR 评估画面质量；但在 4D 几何中，画面模糊并不致命，真正致命的是“物体穿墙”、“突然消失”或“时间倒流”。本节聚焦于\textbf{几何表示层}特有的评测接口、跨尺度难题，以及从几何重建走向闭环决策时面临的特有挑战。
+
+\subsection{可操作的 4D 一致性指标}
+
+要证明一个 4D 模型“真的懂物理”，不能只看它生成的视频帧好不好看，而必须引入专门针对时空几何的量化指标。
+
+\begin{enumerate}
+  \item \textbf{4D Chamfer Distance（4D 倒角距离）}\\
+  用于衡量预测的 4D 点云或高斯集合与真实 4D 几何之间的全局对齐误差。它的计算方式是对时空点集进行双向最近邻搜索：
+  \begin{equation}
+     \mathcal{L}_{\text{CD-4D}}(P, \hat{P}) = \frac{1}{|P|}\sum_{\mathbf{p} \in P} \min_{\hat{\mathbf{p}} \in \hat{P}} \|\mathbf{p} - \hat{\mathbf{p}}\|_2^2 + \frac{1}{|\hat{P}|}\sum_{\hat{\mathbf{p}} \in \hat{P}} \min_{\mathbf{p} \in P} \|\mathbf{p} - \hat{\mathbf{p}}\|_2^2,
+  \end{equation}
+  其中 \(P\) 和 \(\hat{P}\) 分别是真实和预测的四维时空点集{}{\(\mathbf{p} = (x,y,z,t)\)（计算欧氏距离前通常需对空间坐标与时间轴进行归一化或加权，以统一量纲）}。该指标将生成轨迹与模拟器真值作为时空对象整体比较，能捕捉时间错位，而不仅是空间对齐。
+  \textbf{为什么需要双向？} 第一项（真实 \(\to\) 预测）惩罚了“漏检”（即真实存在的几何在预测中丢失）；第二项（预测 \(\to\) 真实）惩罚了“幻觉”（即模型凭空捏造了不存在的几何）。由于包含了时间维度 \(t\)，如果模型把 \(t=1\) 的杯子预测到了 \(t=2\)，即使空间坐标 \((x,y,z)\) 完全一样，其倒角距离也会非常大。
+
+  \item \textbf{世界线误差（Worldline Error）}\\
+  用于评估长时预测中动力学轨迹的稳定性。如果把 4D 场景看作一条流淌的河，世界线就是河面上某片树叶的运动轨迹{（计算流程如图~\ref{fig:worldline-error-ch8} 所示）}。计算流程如下：
+  \begin{enumerate}
+    \item \textbf{2D 追踪}：在初始帧 \(t_0\) 选定一个特征明显的像素点，利用 2D 光流（Optical Flow）跟踪它在整个视频中的 2D 轨迹；
+    \item \textbf{3D 提升}：结合深度估计（或 LiDAR 点云），将这条 2D 轨迹反投影为 3D 轨迹，得到观测世界线 \(L_{\text{obs}}(t)\)；
+    \item \textbf{模型提取}：从模型生成的 4D 表征中，提取同一个物理点（通过特征匹配或初始坐标匹配）的 3D 轨迹，得到模拟世界线 \(L_{\text{sim}}(t)\)；
+    \item \textbf{轨迹对比}：计算两条三维曲线在整个时间区间 \(T\) 上的平均距离：
+    \begin{equation}
+       \mathcal{E}_{\text{WL}} = \frac{1}{T} \int_{0}^{T} \|L_{\text{obs}}(t) - L_{\text{sim}}(t)\|_2 \, dt.
+    \end{equation}
+  \end{enumerate}
+  \textbf{为什么需要世界线误差？} 因为像 PSNR 这样的逐帧指标，无法捕捉长时间的“漂移”。一个物体可能每一帧看起来都很清晰，但在 5 秒内慢慢飘移了 1 米。世界线误差能精准捕捉这种长时累积的物理轨迹偏离。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.4cm, minimum height=0.95cm,
+                align=center, font=\scriptsize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    % Top branch: observed worldline
+    \node[box, fill=gray!12] (vid) at (0, 1.35) {真实观测视频\\(RGB + 深度/LiDAR)};
+    \node[box, fill=second!12] (track) at (3.15, 1.35) {2D 点追踪/光流\\提取像素轨迹};
+    \node[box, fill=second!20] (lift) at (6.30, 1.35) {反投影 3D 提升\\观测世界线 \(L_{\text{obs}}(t)\)};
+
+    % Bottom branch: simulated worldline
+    \node[box, fill=gray!12] (mod) at (0, -1.15) {4D 世界模型输出\\(预测动态表征)};
+    \node[box, fill=third!15] (sim) at (4.70, -1.15) {匹配同一物理点\\提取模拟世界线 \(L_{\text{sim}}(t)\)};
+
+    \draw[arrow] (vid) -- (track);
+    \draw[arrow] (track) -- (lift);
+    \draw[arrow] (mod) -- (sim);
+
+    % Right: 3D trajectory comparison
+    \begin{scope}[shift={(9.35,-0.15)}]
+      \draw[->, black!70] (0,0) -- (3.15,0) node[right, font=\scriptsize] {\(x\)};
+      \draw[->, black!70] (0,0) -- (0,2.85) node[above, font=\scriptsize] {\(z\)};
+      \draw[->, black!70] (0,0) -- (-1.05,-0.78) node[below left, font=\scriptsize] {\(y\)};
+      \draw[thick, blue!75!black] (0.25,0.42) .. controls (1.05,1.35) and (1.85,1.75) .. (2.65,2.25);
+      \draw[thick, red!75!black, dashed] (0.25,0.42) .. controls (1.15,1.05) and (1.90,0.78) .. (2.75,0.48);
+      \fill[blue!75!black] (0.25,0.42) circle (1.4pt);
+      \fill[blue!75!black] (2.65,2.25) circle (1.4pt);
+      \fill[red!75!black] (2.75,0.48) circle (1.4pt);
+      \node[font=\scriptsize, text=black!65, anchor=south] at (0.25,0.52) {\(t_0\)};
+      \node[font=\scriptsize, text=blue!75!black, anchor=west] at (2.78,2.25) {\(L_{\text{obs}}\)};
+      \node[font=\scriptsize, text=red!75!black, anchor=west] at (2.88,0.48) {\(L_{\text{sim}}\)};
+      \draw[<->, orange!85!black, thick] (2.65,2.16) -- (2.75,0.58);
+      \node[font=\scriptsize, text=orange!80!black, anchor=west] at (2.92,1.35) {\(\|L_{\text{obs}}-L_{\text{sim}}\|_2\)};
+      \node[font=\scriptsize, text=structurecolor] at (1.35,-1.28) {\(\mathcal{E}_{\text{WL}}=\frac{1}{T}\int_0^T \|L_{\text{obs}}(t)-L_{\text{sim}}(t)\|_2\,dt\)};
+    \end{scope}
+
+    \draw[arrow] (lift.east) -- (9.15, 1.20);
+    \draw[arrow] (sim.east) -- (9.15, 0.05);
+  \end{tikzpicture}}
+  \caption{{世界线误差（Worldline Error）的计算与轨迹漂移对比示意图（参考 Phys4D~\cite{lu2026phys4d} 思路）。通过 2D 追踪与深度提升构建真实观测世界线 \(L_{\text{obs}}(t)\)，并与模型提取的模拟世界线 \(L_{\text{sim}}(t)\) 对比。右侧在 \(x\)、\(y\)、\(z\) 坐标中画出两条三维轨迹；同一时刻两点之间的距离为 \(\|L_{\text{obs}}(t)-L_{\text{sim}}(t)\|_2\)，再沿时间积分得到世界线误差。}}
+  \label{fig:worldline-error-ch8}
+\end{figure}
+
+  \item \textbf{新时间步连续性（Novel-Time Continuity）}\\
+  用于检验模型是真正学到了“连续 4D”，还是仅仅记住了离散的关键帧（Pseudo-4D）。具体做法是：在模型\textbf{未观测过}的插值时间戳 \(t'\)（比如 \(t=1\) 和 \(t=2\) 之间的 \(t=1.5\)）上查询 4D 场，生成该时刻的深度图或渲染图，并计算其与真实值的误差。如果模型是纯粹的 Pseudo-4D，其本质上只是在插值两张图片，会产生严重的“鬼影（Ghosting）”或几何互相穿插。
+
+  \item \textbf{多视角空间一致性（Multi-View Spatial Consistency）}\\
+  除了时间维度，空间维度的几何一致性同样重要。多视角深度一致性的做法是：将视角 A 的预测深度图反投影到 3D 空间，再投影到视角 B 的相机平面上，与模型在视角 B 预测的深度图对比。如果模型在视角 A 和视角 B 中预测出的几何存在矛盾（比如桌子在 A 视角有三条腿，在 B 视角变成了四条），该误差会显著放大。与视角 B 的真实深度图对比，衡量的是深度精度。Phys4D 的 \textbf{RGB Warp} 误差衡量的是时间外观一致性：用预测光流把第 \(t\) 帧 RGB warp 到 \(t+1\)，再用 LPIPS 比较。
+\end{enumerate}
+
+Phys4D 在仿真场景中报告（arXiv v4）：CogVideoX + OTF 的 4D Chamfer 为 0.4923，Phys4D + WAN2.2（Ours）为 0.4159；WAN2.2 + OTF 的 RGB warp LPIPS 为 0.2409，Phys4D + WAN2.2（Ours）为 0.1637。OTF 是 Depth Anything V2 加 SEA-RAFT 的事后诊断管线\cite{lu2026phys4d}。4DWorldBench 则进一步从感知质量、条件—4D 对齐、物理真实感和 4D 一致性四个维度提供了综合评测框架\cite{lu20264dworldbench}。
+
+\subsection{跨尺度几何建模}
+
+真实世界在不同空间尺度上运作：机器人抓取需要毫米级细节，自动驾驶需要百米级道路拓扑，而混合现实（MR）和数字孪生往往需要将这两者无缝结合。
+
+几何世界模型在这里面临一个根本矛盾：\textbf{细节与规模的显存爆炸}。3DGS 和占据栅格的存储与计算成本随场景规模增长。如果为了看清桌上的茶杯而保持毫米级的高斯密度，那么整个城市的 3DGS 模型显存很快耗尽；如果为了覆盖城市而降低分辨率，茶杯就会变成一团模糊的色块。
+
+为了打破这一瓶颈，学术界提出了\textbf{层次化数据结构}与\textbf{多尺度生成}：
+
+\begin{itemize}
+  \item \textbf{底层数据结构：哈希网格与八叉树}。现代 3D 重建（如 Instant-NGP\cite{mueller2022instantngp}、神经隐式表面）不再使用均匀分辨率的体素，而是采用多分辨率哈希网格（Multi-resolution Hash Grid）。对于空旷的天空使用粗粒度表示（极低显存），对于有物体的近景区域，采用细粒度的哈希桶。八叉树（Octree）也常用于动态 3DGS，只在有高斯存在的节点分裂，大幅压缩了存储。
+  \item \textbf{多尺度生成：WonderZoom}。它使用尺度自适应的高斯曲面元（Scale-Adaptive Gaussian Surfels）。传统的 3DGS 是三维椭球，而曲面元（Surfel）被压扁成贴近物体表面的圆盘。WonderZoom 支持连续放大局部细节，而背景依然保持宏观轮廓\cite{cao2026wonderzoom}。
+  \item \textbf{行星级生成：MetaEarth3D}。它将空间尺度作为生成式基础模型的新缩放轴（Scaling Axis），由高程图形成粗网格，再做由粗到细的多尺度生成，在不同尺度上生成空间一致的纹理和几何\cite{metaearth3d2026}。
+\end{itemize}
+跨尺度不是简单的图像分辨率缩放，而是需要在表征结构（如树状分裂、哈希映射）和生成流程中引入\textbf{层次化设计}。
+
+\subsection{几何世界模型的特有挑战：偏差与指标欺骗}
+
+即便解决了表示和生成问题，几何世界模型在走向实际闭环应用时，仍面临五个特有的严峻挑战：
+
+\begin{enumerate}
+  \item \textbf{大规模场景的实时重建与流式更新}。城市级 4D 重建的数据量是 PB 级别的。自动驾驶车辆在行驶时，不能停下来等云端渲染完再规划。这意味着必须在车载边缘算力上实现“流式重建（Streaming Reconstruction）”：旧区域的高斯被压缩或丢弃，新进入视野的区域被实时追加。如何设计内存高效的滑动窗口机制，目前仍在探索中。
+  
+  \item \textbf{动态场景的物理一致性}。4D 预测模型容易在长时滚动中“忘记”物理定律。目前大多数模型只能保证“看起来动得很自然”，但不能保证“刚体碰撞没有穿模”、“流体体积守恒”。将物理引擎（如刚体动力学求解器）与神经几何表征（NeRF/3DGS）结合，是当前的热点（如 PhysGaussian\cite{xie2024physgaussian} 等）。
+  
+  \item \textbf{动作条件 4D 预测的数据瓶颈}。精准的 4D 几何标注成本极高，而带有动作标签（如机器人关节角、方向盘转角）的 4D 数据更为稀缺。目前的解决思路是：利用海量\textbf{无动作标签}的人类视频（如 YouTube）预训练动作无关的世界演化模型，再用极少量的\textbf{带动作标签}的真机数据微调动作条件化模块（如 ControlNet\cite{zhang2023controlnet} 的思路）。
+  
+  \item \textbf{几何与语义的统一}。稠密几何表征（如 3DGS）不直接提供对象关系，场景图（4D-PSG）又缺乏高保真外观。我们要构建的是一个既有“像素级外观”，又有“对象级逻辑”的统一表征。目前的趋势是使用\textbf{特征蒸馏}：将 CLIP 或 DINOv2 的语义特征与 3D 高斯绑定，让几何自带语义。
+  
+  \item \textbf{闭环可用性与“指标欺骗”（Metric Hacking）}。这是第13章反复强调的立场，也是本章的模型偏差主线。几何预测的 Chamfer Distance 再低，如果它导致下游规划器做出了错误的避障动作，那这个模型就是失败的。
+  这里存在一种危险的“指标欺骗”现象：倒角距离只比较预测点集与真值点集的最近邻距离。细墙、细杆、漂浮点和空洞在点集里只占很少的点，漏掉它们时倒角距离和渲染损失都可以仍然较低，闭环中车辆仍会撞上去。几何模型要放进闭环仿真器（如 CARLA\cite{dosovitskiy2017carla} 或 HUGSIM\cite{zhou2026hugsim}），以不发生碰撞或任务成功率作为判据。
+\end{enumerate}
+
+\begin{remark}
+这些几何指标对应第13章的宏观挑战。持续状态核在几何模型中表现为：未被相机观察到的区域，其 3D 几何是否继续按照物理规律演化。
+\end{remark}
+
+
+% ============================================================
+\section{本章小结}
+\label{sec:summary-ch8}
+% ============================================================
+
+本章系统介绍了 3D/4D 几何世界模型的定位、基础理论、表征方法、动态建模与评测接口。
+
+第 8.1 节建立了“外观—几何—动力学”的维度生长框架，给出了形式化定义，区分了 Pseudo-4D 与连续 4D，并用六轴框架及跨章对比表对本章进行了精准定位。第 8.2 节补充了理解几何模型所需的最小数学基础，包括相机内外参投影、3D 表示分类、体渲染的连续积分公式及其离散化推导，以及如何通过运动场和时间场将 3D 扩展到 4D。第 8.3 节比较了 NeRF（位置编码与分层采样）、3DGS（协方差分解与基于瓦片的光栅化）、占据栅格和点云四类静态 3D 表征，并给出了表示选择指南。
+
+第 8.4 节将 4D 建模扩展为四个层面：4D 重建梳理了动态 NeRF（D-NeRF 的变形场范式、HyperNeRF、K-Planes）与动态 3DGS（变形场、四维高斯、帧间传递）两条主线；4D 生成明确了 SDS 蒸馏、前馈生成、视频先验三大路线及条件控制类型；动作条件 4D 预测补充了三种动作注入方式、训练监督与反事实评测；最后讨论了重建与生成的融合趋势。
+
+第 8.5 节探讨了结构化与统一表示。明确了 4D 全景场景图（4D-PSG）中“全景”的 Things+Stuff 含义及其构建流程（PSG4DFormer 统一了部分步骤）；对比了 DynamicVerse（数据基建）与 AETHER（统一算法架构）两条统一化路线；并补充了 3DGS+场景图、占据+语言、几何+视觉基础模型特征三条几何—语义融合的代表工作。
+
+第 8.6 节给出了几何世界模型特有的评测接口，形式化了 4D Chamfer、世界线误差、新时间步连续性等核心指标；剖析了跨尺度建模中的显存爆炸问题及层次化数据结构解法；并总结了实时流式更新、物理一致性、动作数据瓶颈、语义统一以及“指标欺骗”等五项特有挑战。
+
+按第2章的主线，几何世界模型的核心偏差是\textbf{指标欺骗（Metric Hacking）}与\textbf{Pseudo-4D 幻觉}。前者表现为倒角距离仍然较低，细墙、细杆这类点数很少的结构却被漏掉，闭环中仍会发生碰撞；后者让模型在未观测的时间戳上崩溃。诊断指标包括新时间步连续性误差、世界线误差以及闭环成功率。
+
+在第 4—8章的五类世界模型架构中，3D/4D 几何世界模型的独特价值在于：它提供了\textbf{显式的空间结构、物理尺度和可编辑的三维状态}。RSSM 的紧凑潜在空间适合决策但缺乏几何可解释性；视频生成提供高保真外观但缺乏三维一致性；JEPA 提供抽象表征但丢弃了几何细节；SSM 擅长长序列但本身不定义空间结构。3D/4D 世界模型弥补了这些缺口，但也付出了存储、计算和标注成本的代价。
+
+\textbf{本章遗留问题与第9章任务。} 本章解决了“如何维护显式的 3D 空间结构与连续 4D 演化”。几何状态可以渲染、可以预测，但柜子打开后里面的物体是否继续存在、钥匙被拿走后，门是否仍保持原来的开闭状态，这些离散后果仍常常写不进几何场。第9章讨论代码世界模型：把选定的规则和持久状态交给可执行程序，视频模型负责把程序给出的时空约束渲染成画面。读者应带着本章的几何指标阅读第9章，分清“空间里有什么”和“规则要求下一步必须怎样变”。第10章再进入具身智能，讨论这些状态如何转化为抓取和操作。
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 请用“外观—几何—动力学”框架解释 2D 生成、视频生成、3D 生成和 4D 生成之间的关系。为什么说 4D 是世界模型的“统一目标”而不是简单叠加？
+  \item[\textbf{[基础]}] 请写出 3D/4D 几何世界模型的形式化定义，并说明 \(p(G_{t+1}\mid G_{\le t},a_{\le t})\) 与 \(p(I_{t+1}\mid G_{t+1})\) 各自回答什么问题。
+  \item[\textbf{[基础]}] 什么是 Pseudo-4D？它与连续 4D 的核心区别是什么？请举出一个 Pseudo-4D 的典型失败模式，并说明连续 4D 如何缓解它。
+  \item[\textbf{[基础]}] 请写出体渲染的连续积分公式，并解释其中透射率 \(\mathcal{T}(t)\) 的物理意义。为什么 NeRF 需要引入位置编码和分层采样？
+  \item[\textbf{[基础]}] 3DGS 中的协方差矩阵为什么必须拆分为旋转矩阵 \(R\) 和缩放矩阵 \(S\)？请简述 3DGS 基于瓦片（Tiles）的光栅化流程，并说明它与 NeRF 渲染速度差异的根本原因。
+  \item[\textbf{[基础]}] 比较动态 NeRF（如 D-NeRF、K-Planes）与动态 3DGS（如变形场、四维高斯）在表征连续时间、渲染速度、处理拓扑变化能力上的优劣。请说明 D-NeRF 的变形场范式与直接四维输入的区别。
+  \item[\textbf{[基础]}] 4D 生成的三类主流技术路线是什么？它们各自需要什么样的训练数据和监督信号？
+  \item[\textbf{[基础]}] 在什么任务下应优先选择 3DGS 而不是 NeRF？在什么任务下应优先选择占据栅格而不是 3DGS？请结合表示选择指南说明。
+  \item[\textbf{[基础]}] 4D 预测为什么需要动作条件？请说明动作在驾驶场景和机器人操作中的具体形式，以及输入拼接、参数调制、条件递归三类注入方式的差异。
+  \item[\textbf{[基础]}] 什么是反事实预测误差？如何通过设计实验来检验一个 4D 世界模型是否真正响应了动作输入，而不是仅仅在生成平均场景？
+  \item[\textbf{[基础]}] 4D 全景场景图（4D-PSG）中的“全景”包含哪两类实体？PSG4DFormer 的输入是什么？构建过程分为哪两个阶段？
+  \item[\textbf{[基础]}] DynamicVerse 和 AETHER 分别代表哪条统一化路径？它们对“几何世界模型”的含义有何不同侧重？
+  \item[\textbf{[基础]}] 请用 3DGS+场景图、占据+语言、几何+视觉基础模型特征三条路线，说明如何让几何模型具备开放词汇的语义查询能力。
+  \item[\textbf{[基础]}] 请描述世界线误差（Worldline Error）的计算流程。为什么它比逐帧的 PSNR 更能反映长时动力学漂移？
+  \item[\textbf{[思辨]}] 在 3D/4D 几何世界模型中，什么是“指标欺骗（Metric Hacking）”现象？请说明它对应第2.3节模型偏差的哪一个层面。为什么必须引入闭环仿真来评估几何模型？
+  \item[\textbf{[思辨]}] 请对比 Pseudo-4D 与连续 4D 在模型偏差上的不同形态。如果现实世界中的物体发生拓扑变化（如捏碎杯子），两种范式分别会如何失败？
+  \item[\textbf{[实现]}] 请在小规模数据集（如 D-NeRF 的 Lego）上训练一个 3DGS。比较“逐帧独立训练（Pseudo-4D）”与“引入变形场（连续 4D）”在未观测时间步 \(t=1.5\) 上的渲染差异，并可视化“鬼影”现象。
+  \item[\textbf{[思辨]}] 假设你要为家庭服务机器人设计一个几何世界模型，需要支持“找到桌上的杯子并抓取”。你会选择什么表征组合、什么 4D 预测目标和什么评测接口？请给出设计思路，并预测它可能出现的失败模式。
+\end{problemset}
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

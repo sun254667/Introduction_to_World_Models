@@ -1,0 +1,1161 @@
+% 第5章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{视频生成世界模型}
+\label{ch:video-wm}
+\begin{refsection}
+
+\begin{introduction}
+  \item 生成式世界模型的两大范式：自回归与扩散
+  \item 视频 Token 化、时空表征与因果 Token 化
+  \item 动作条件化的三种技术路线：显式条件、潜在动作、动作感知记忆
+  \item Sora 与 Sora 2：从 DiT 架构到世界模拟器
+  \item Genie 系列：从 Genie 1 到 Genie 3 的实时交互突破
+  \item 交互式世界模型：动作可控性、长时记忆、实时响应
+  \item 视频生成作为世界模型的争议、物理边界与技术改进路径
+  \item 视频生成世界模型与 LLM 的融合趋势
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{概念辨析}：说明自回归生成与扩散生成的区别，以及视频 Token 化的关键技术（时空块编码、因果 Token 化）；
+  \item \textbf{技术路线}：解释动作条件化的三种技术路线（显式动作条件、潜在动作推断、动作感知记忆），并能用这些路线分析代表模型；
+  \item \textbf{模型演进}：概述 Sora 系列和 Genie 系列的发展脉络，说明视频生成世界模型从被动生成向交互式世界模型的演进；
+  \item \textbf{批判性思维}：理解视频生成作为世界模型的争议，掌握物理一致性的技术改进路径，明确“视觉质量不等于世界模型效用”的核心判断；
+  \item \textbf{偏差与诊断}：说明“感知-功能差距”与“动作响应失效”如何体现生成式路线的模型偏差，并能给出诊断指标。
+\end{itemize}
+
+\vspace{0.5\baselineskip}
+第4章介绍了以 RSSM 和 Dreamer 为代表的经典潜在状态世界模型。这类架构的核心思路是：先将高维观测压缩为紧凑的潜在状态，再在潜在空间中学习动力学、进行规划。这种``先压缩、后预测''的范式在样本效率和决策耦合上具有明显优势，但其表征质量受限于重建目标，难以捕捉丰富的视觉细节和复杂的场景结构。
+
+2024 年 2 月，OpenAI 发布的 Sora 展示了另一条技术路线。它先把视频压进低维潜空间，再把潜变量切成时空块；扩散模型根据带噪的块，预测原来的干净块\cite{openai2024sora}。它同样要预测环境接下来会怎样变化。第 4章把预测收成低维信念，供规划器调用；这一章的路线把预测写成未来观测。Sora 的技术报告已经把这类视频生成模型称为 world simulator。Sora 2 沿用这一说法，公开材料没有给出架构和训练目标\cite{openai2025sora2}。DeepMind 以研究预览的形式发布 Genie 3。给定文本提示后，它可以生成可实时导航的世界，速度为每秒 24 帧，分辨率为 720p，场景一致性可持续数分钟\cite{parker-holder2025genie3}。
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：从视频生成到交互式世界模型}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+本章将系统介绍这一路线的技术原理、代表模型与核心争议。第5.1节介绍生成式世界模型的两大基本范式，即自回归生成与扩散生成，并说明视频生成模型的训练目标。第5.2节介绍视频 Token 化的关键技术，包括时空块编码与因果 Token 化。第5.3节系统介绍动作条件化的三种技术路线，为理解交互式世界模型奠定基础。第5.4节介绍 Sora 的 Diffusion Transformer 架构、时空块编码和全局注意力机制，并说明 Sora 2 的公开材料没有给出架构，下面只讨论可观察能力。第5.5节介绍 Genie 系列的交互式视觉生成技术。第5.6节按``动作可控性—长时记忆—实时响应''三大挑战重构交互式世界模型的讨论。第5.7节讨论视频生成作为世界模型的争议、物理边界与技术改进路径，并与潜在状态世界模型进行系统对比。第5.8节概览视频生成世界模型与 LLM 的融合趋势。第5.9节为本章小结。
+\end{tcolorbox}
+
+\textbf{本章定位与主线。} 按第1章的界定，本章讨论的是\textbf{生成式世界模型}。它与第4章的决策型世界模型并列，但在三个维度上有结构性差异：\textbf{动作接口}通常较弱（常以文本、相机或潜在动作作为条件），\textbf{预测空间}是像素或 Token 而非紧凑潜态，\textbf{证据级别}主要集中在 L0--L4（视觉质量、语义对齐、物理一致性、动作条件化），而不是 L5--L7 的结果保真、策略排序与策略优化。因此，本章不评价“它能否直接替代第4章做策略优化”，而评价“它在生成、物理与交互上的进展与边界”。
+
+按第2章的主线，生成式路线的模型偏差有其特有形态。决策型的典型偏差是\textbf{模型利用}（策略在想象中利用模型误差）；生成式的典型偏差是\textbf{感知-功能差距}（Perception-Functional Gap）与\textbf{动作响应失效}（Action-Response Failure）。前者指“视觉质量高但任务成功率低”，后者指“动作输入改变但预测几乎不变”。第5.7节将定性讨论感知--功能差距，并与第2.3节的误差传播框架对照。动作响应失效的形式化检查放在第13章的 L4。
+
+
+\section{生成式世界模型的两大范式：自回归与扩散}
+
+视频生成世界模型可以分为两大范式：自回归生成（Autoregressive Generation）和扩散生成（Diffusion Generation）\cite{li2025embodiedsurvey}。
+
+\textbf{自回归生成}借鉴了语言模型的成功经验。其核心思想是将视频帧或视频块（patch）序列化为离散 Token，然后学习因果的下一 Token 预测。给定历史 Token 序列 $x_{1:t}$，模型预测下一 Token 的概率分布 $p(x_{t+1} \mid x_{1:t})$，然后从该分布中采样得到下一 Token，并将其拼接到序列中，用于下一轮预测。自回归生成的优势在于：与语言模型的架构高度一致，可以自然地支持在线滚动和策略耦合；缺点是早期预测误差会逐步累积，在长时域上容易出现发散\cite{li2025embodiedsurvey}。iVideoGPT\cite{ivideogpt2024} 是这一范式的代表性架构，它将视觉观测、动作和奖励统一为 token 序列，通过 next-token prediction 实现交互；VideoWorld\cite{videoworld2025} 在未标注视频上学习潜在动力学，并报告纯视觉训练可以获得规则与规划能力。
+
+\textbf{扩散生成}采用迭代去噪的过程生成视频。其核心思想是：从纯噪声 $x_T \sim \mathcal{N}(0, I)$ 出发，通过多步去噪过程 $x_{T-1}, x_{T-2}, \ldots, x_0$ 逐步恢复出目标视频 $x_0$。每一步由网络 $\epsilon_{\theta}(x_t,t)$ 预测所加噪声，再按反向过程公式得到 $x_{t-1}$。扩散生成的优势在于：能够更好地捕捉多模态分布和随机性，生成质量高；缺点是推理速度慢，难以直接用于在线滚动。
+
+\begin{definition}[扩散模型的去噪过程] \label{def:diffusion}
+扩散模型定义了两个马尔可夫过程。前向过程逐步向数据 $x_0$ 添加高斯噪声：
+\begin{equation}
+   \label{eq:forward-diffusion}
+   q(x_t \mid x_{t-1}) = \mathcal{N}\left( x_t; \sqrt{1 - \beta_t} x_{t-1}, \beta_t I \right),
+\end{equation}
+其中 $\beta_t$ 为噪声调度参数。通过链式累积，可以直接从 $x_0$ 采样得到任意时刻 $x_t$：
+\begin{equation}
+   \label{eq:diffusion-closed-form}
+   q(x_t \mid x_0) = \mathcal{N}\left( x_t; \sqrt{\bar{\alpha}_t} x_0, (1 - \bar{\alpha}_t) I \right),
+\end{equation}
+其中 $\alpha_t = 1 - \beta_t$，$\bar{\alpha}_t = \prod_{s=1}^{t} \alpha_s$。反向过程学习逐步去噪：
+\begin{equation}
+   \label{eq:reverse-diffusion}
+   p_{\theta}(x_{t-1} \mid x_t) = \mathcal{N}\left( x_{t-1}; \mu_{\theta}(x_t, t), \Sigma_{\theta}(x_t, t) \right),
+\end{equation}
+其中 $\mu_{\theta}$ 和 $\Sigma_{\theta}$ 由神经网络预测。训练目标是最小化预测噪声与真实噪声之间的均方误差：
+\begin{equation}
+   \label{eq:diffusion-loss}
+   \mathcal{L}_{\text{diffusion}}(\theta) = \mathbb{E}_{t, x_0, \epsilon \sim \mathcal{N}(0,I)} \left[ \| \epsilon - \epsilon_{\theta}(x_t, t) \|^2 \right],
+\end{equation}
+其中 \(x_t = \sqrt{\bar{\alpha}_t}x_0 + \sqrt{1-\bar{\alpha}_t}\epsilon\)。
+\end{definition}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    ar_node/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                    fill=structurecolor!10, minimum width=1.2cm, minimum height=0.8cm,
+                    align=center, font=\footnotesize},
+    diff_node/.style={rectangle, rounded corners, draw=second, thick,
+                      fill=second!10, minimum width=1.8cm, minimum height=0.8cm,
+                      align=center, font=\footnotesize},
+    arrow/.style={->, >=Stealth, thick, structurecolor},
+    darrow/.style={->, >=Stealth, thick, second},
+    red_arrow/.style={->, >=Stealth, thick, red!70, dashed},
+    title/.style={font=\bfseries\small},
+    label/.style={font=\footnotesize, align=center, text=black!70}
+  ]
+    \node[title, text=structurecolor] at (2.5, 2.5) {(a) 自回归生成};
+    \node[ar_node] (x1) at (-0.8, 1) {\(x_1\)};
+    \node[ar_node] (x2) at (1.4, 1) {\(x_2\)};
+    \node[ar_node] (x3) at (3.6, 1) {\(x_3\)};
+    \node[ar_node] (x4) at (5.8, 1) {\(\cdots\)};
+    \draw[arrow] (x1) -- (x2);
+    \draw[arrow] (x2) -- (x3);
+    \draw[arrow] (x3) -- (x4);
+    \draw[red_arrow] (x1.south) to[out=-90, in=-90, looseness=0.8] 
+      node[below, text=red!70, font=\scriptsize] {误差逐步累积（示意）} (x3.south);
+    \node[label, text=structurecolor] at (2.5, -1.2) {因果预测下一步，只依赖已生成的历史};
+
+    \draw[gray!40, thick, dashed] (7.2, 2.8) -- (7.2, -1.8);
+
+    \node[title, text=second] at (11.5, 2.5) {(b) 扩散生成};
+    \draw[dashed, thick, second!60, fill=second!5, rounded corners=0.3cm] 
+      (8.2, 0.4) rectangle (14.8, 1.6);
+    \node[diff_node, fill=gray!20, draw=gray!60] (n1) at (9.2, 1) {噪声};
+    \node[diff_node] (n2) at (11.4, 1) {去噪 1};
+    \node[diff_node] (n3) at (13.6, 1) {去噪 2};
+    \draw[darrow] (n1) -- (n2);
+    \draw[darrow] (n2) -- (n3);
+    \node[label, text=second] at (11.5, -1.2) {全局联合建模，迭代去噪};
+    \node[label, text=second, above=0.1cm of n2] {固定帧数联合优化};
+  \end{tikzpicture}}
+  \caption{自回归生成（左）与扩散生成（右）的对比。(a) 自回归生成按因果顺序预测下一步，只依赖已经生成的内容；下一步可以是一个 Token，也可以是一帧。Genie 1 在帧间自回归，帧内用 MaskGIT 生成。早期误差会沿序列逐步累积。(b) 扩散生成对固定长度的一段帧做全局联合建模，通过多步迭代去噪恢复目标。}
+  \label{fig:ar-vs-diffusion}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{自回归生成与扩散生成对比}
+  \label{tab:ar-vs-diffusion}
+  \centering
+  \small
+  \begin{tabular}{p{0.18\textwidth}p{0.34\textwidth}p{0.34\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{自回归生成} & \textbf{扩散生成} \\
+  \midrule
+  生成方式 & 因果预测下一帧；\newline 帧内可逐 Token，也可掩码生成 & 迭代去噪，全局优化 \\
+  代表模型 & Genie, iVideoGPT, VideoWorld & Sora, Stable Video Diffusion；Sora 2 公开材料未给出架构 \\
+  优势 & 在线滚动自然，策略耦合紧密 & 多模态捕捉强，生成质量高 \\
+  劣势 & 误差累积，长程一致性弱 & 推理速度慢，难以在线滚动 \\
+  适用场景 & 交互式环境生成 & 高质量视频合成 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{note}
+自回归生成与扩散生成的界限并非绝对。许多现代视频生成模型采用混合架构：例如 Genie 2 结合自回归生成和扩散生成的优势，在潜在空间中进行自回归预测，然后用扩散模型生成高质量帧；Sora 使用视频压缩网络将原始视频压缩到低维潜在空间，然后在潜在空间中进行扩散。2026 年的工作（如 minWM\cite{minwm2026}）进一步将自回归扩散与因果一致性蒸馏结合，实现实时交互。
+\end{note}
+
+\subsection{视频生成模型的训练目标}
+
+上述两种范式分别对应不同的训练目标。理解这些目标有助于读者判断``这些模型到底在优化什么''，也为第5.4--5.5节讨论 Sora、Genie 的架构选择提供背景。
+
+\textbf{扩散模型的训练目标}。标准扩散模型使用 $\epsilon$-prediction（式~\eqref{eq:diffusion-loss}）。实践中，视频扩散模型常采用两种改进：
+\begin{itemize}
+  \item \textbf{v-prediction}：让网络预测速度 {}{$v_t = \sqrt{\bar{\alpha}_t}\,\epsilon - \sqrt{1 - \bar{\alpha}_t}\,x_0$（与定义~\ref{def:diffusion} 保持符号一致，记 $\sigma_t = \sqrt{1-\bar{\alpha}_t}$）}，而非直接预测噪声。v-prediction 在信噪比极低或极高时数值更稳定，适合视频这类高维数据\cite{salimans2022progressive}。Imagen Video 的全部扩散模型都用这一参数化\cite{ho2022imagenvideo}；
+  \item \textbf{Flow matching}：直接学习从噪声分布到数据分布的概率流\cite{lipman2023flow}，训练目标为
+  \begin{equation}
+     \label{eq:flow-matching}
+     \mathcal{L}_{\text{FM}}(\theta) = \mathbb{E}_{t \sim \mathcal{U}[0,1], x_0, x_1} \left[ \| v_{\theta}(x_t, t) - (x_1 - x_0) \|^2 \right],
+  \end{equation}
+  其中 $x_t = (1-t) x_0 + t x_1$ 为噪声 $x_0$ 与数据 $x_1$ 之间的线性插值{（注意此处沿用 Flow matching 文献惯例，以 $x_0$ 表示噪声、$x_1$ 表示真实数据，与定义~\ref{def:diffusion} 中 $x_0$ 为真实数据的记号相反）}。GAIA-2 用 flow matching 训练潜空间世界模型，论文将 flow matching 用于提升训练稳定性和样本效率\cite{russell2025gaia2}。Sora 2 的架构和训练目标没有公开\cite{openai2025sora2}。
+\end{itemize}
+
+\textbf{自回归模型的训练目标}。离散 Token 模型常用下一 Token 预测的交叉熵，见式~\eqref{eq:ar-loss}。Genie 1 在帧间按因果顺序预测下一帧，帧内用 MaskGIT 的随机掩码和交叉熵\cite{genie2024}。
+\begin{equation}
+   \label{eq:ar-loss}
+   \mathcal{L}_{\text{AR}}(\theta) = -\sum_{t=1}^{T} \log p_{\theta}(x_t \mid x_{<t}),
+\end{equation}
+其中 $x_t$ 为第 $t$ 个离散 Token。DreamerV4 的因果 Token 化器输出连续表示，训练目标是掩码重建；动力学模型用基于 flow matching 的 shortcut forcing，预测干净表示\cite{hafner2025dreamer}。
+
+\begin{table}[htbp]
+  \caption{视频生成模型的训练目标对比}
+  \label{tab:training-objectives}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.26\textwidth}p{0.26\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{范式} & \textbf{训练目标} & \textbf{代表模型} & \textbf{主要优势} \\
+  \midrule
+  扩散（$\epsilon$-pred） & 噪声预测 MSE & Video Diffusion Models & 实现简单 \\
+  扩散（v-pred） & 速度预测 MSE & Imagen Video & 高低信噪比稳定 \\
+  扩散（flow matching） & 概率流匹配 & GAIA-2 & 训练稳定、样本效率高 \\
+  自回归（离散） & 帧间预测下一帧，帧内 MaskGIT 交叉熵 & Genie 1 & 每帧可并行填 Token \\
+  自回归（连续） & shortcut forcing，\newline 基于 flow matching & DreamerV4 & 4 步采样，可实时推理 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+% ============================================================
+
+\section{视频 Token 化与时空表征}
+
+自回归视频生成的关键技术是视频 Token 化。与文本 Token 不同，视频数据同时包含空间信息和时间信息，因此需要一种能够同时编码空间和时间维度的 Token 化方案。
+
+\subsection{时空块编码}
+
+一种常用的方法是时空块（Space-Time Patch）编码。将视频视为一个四维张量 $V \in \mathbb{R}^{T \times H \times W \times C}$，其中 $T$ 为帧数，$H$ 和 $W$ 为空间分辨率，$C$ 为通道数。时空块编码将视频划分为大小为 $p_t \times p_h \times p_w$ 的立方体块，每个块被展平并投影为一个 Token。这样，视频就被转化为一个 Token 序列，每个 Token 同时携带空间和时间信息\cite{openai2024sora}。
+
+\begin{equation}
+   \label{eq:space-time-patch}
+   \text{Token 序列} = \left( \textcolor{blue}{W_p\,}\mathrm{Flatten}\big(V[i p_t : (i+1) p_t, \, j p_h : (j+1) p_h, \, k p_w : (k+1) p_w, :]\big) \textcolor{blue}{+ b_p} \right)_{i, j, k}.
+\end{equation}
+\noindent{其中 $W_p \in \mathbb{R}^{D \times (p_t p_h p_w C)}$ 与 $b_p \in \mathbb{R}^{D}$ 为线性投影参数，将展平后的时空块映射为 $D$ 维 Token 向量（在 Sora 等潜在扩散模型中，该切分作用于压缩后的潜在张量 $Z$ 上）。}
+
+时空块的数量由下式确定：
+
+\begin{equation}
+   \label{eq:patch-count}
+   N_{\text{token}} = \frac{T}{p_t} \times \frac{H}{p_h} \times \frac{W}{p_w}.
+\end{equation}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    cube/.style={draw=structurecolor, thick, fill=structurecolor!15},
+    arrow/.style={->, thick, structurecolor},
+    label/.style={font=\footnotesize, align=center}
+  ]
+    \foreach \z in {0,0.3,0.6,0.9} {
+      \draw[cube] (0+\z*0.4, 0+\z*0.3) rectangle (2+\z*0.4, 1.5+\z*0.3);
+    }
+    \node[label, below=0.1cm] at (1,-0.3) {视频张量 $T \times H \times W \times C$};
+
+    \draw[arrow] (3,0.6) -- (4.2,0.6) node[midway, above, font=\footnotesize] {切分};
+
+    \foreach \i in {0,1,2} {
+      \foreach \j in {0,1} {
+        \draw[cube, fill=second!25] (4.5+\i*0.7, \j*0.6) rectangle (5.1+\i*0.7, 0.5+\j*0.6);
+      }
+    }
+    \node[label, below=0.1cm] at (5.5,-0.3) {时空块};
+
+    \draw[arrow] (6.8,0.6) -- (8,0.6) node[midway, above, font=\footnotesize] {展平};
+
+    \foreach \i in {0,1,2,3,4} {
+      \draw[draw=third, thick, fill=third!15, rounded corners]
+        (8.5+\i*0.6, 0.3) rectangle (9.0+\i*0.6, 1.0);
+    }
+    \node[label, below=0.1cm] at (10,0.0) {Token 序列};
+  \end{tikzpicture}}
+  \caption{时空块编码。视频张量被切分为多个时空块，每个块被展平并投影为 Token。每个 Token 同时编码空间和时间信息。}
+  \label{fig:space-time-patch}
+\end{figure}
+
+\begin{remark}
+时空块编码的思想可以追溯到 Vision Transformer（ViT）中的图像块编码。ViT 将图像划分为 $16 \times 16$ 的块，每个块被投影为一个 Token，从而将图像分类问题转化为序列建模问题。Sora 将这一思想扩展到视频，使用 $p_t \times p_h \times p_w$ 的时空块，使得每个 Token 同时编码空间和时间信息\cite{openai2024sora}。时空块编码的设计需要在时间分辨率、空间分辨率和序列长度之间进行权衡：块越大，序列越短，计算成本越低，但时间细节的损失也越大。
+\end{remark}
+
+\subsection{其他 Token 化方案}
+
+除基础的时空块编码外，视频 Token 化还可以采用以下三种方案。它们的设计差异直接决定了视频生成模型后续采用的训练范式（扩散、离散 Token 预测或连续表示上的去噪）。
+
+\textbf{视频压缩网络。} 视频压缩网络本质上是一个时空自编码器（Spatio-Temporal Autoencoder），主要用于降低高维视频的计算负担。高分辨率视频（如 \(1080\text{p}\)、每秒 \(30\) 帧）如果在像素空间直接进行扩散，计算成本将极其高昂。压缩网络包含编码器与解码器：编码器利用 3D 卷积或时空注意力，将原始视频 \(V \in \mathbb{R}^{T \times H \times W \times C}\) 压缩为低维的潜在表征 \(Z \in \mathbb{R}^{T' \times H' \times W' \times C'}\)（通常空间和时间的分辨率都会大幅缩小）。由于视频在空间和时间上具有高度冗余，这一过程能有效去除冗余信息。生成过程（如扩散或流匹配）完全在这个低维连续潜在空间中进行，生成结束后再由解码器还原为像素视频。Sora 即采用了这一方案，在潜在空间中完成扩散，大幅提升了处理长视频的能力。
+
+\textbf{离散码本 Token 化。} 离散码本把视频变成一套视觉词汇。Genie 1 等模型采用基于 VQ-VAE（向量量化变分自编码器）的方案。首先，编码器提取视频块或帧的连续特征；随后，向量量化模块将这些连续特征映射到预先学习好的“码本”（Codebook）中距离最近的离散向量。每段视频都可以被翻译成一串离散的 Token 索引。Genie 1 按帧推进：根据过去帧预测下一帧，帧内用 MaskGIT 并行填补被掩码的 Token，训练用交叉熵\cite{genie2024}。iVideoGPT 则把观测、动作和奖励排成 Token 序列，做下一 Token 预测\cite{ivideogpt2024}。生成时，模型输出 Token 序列，再通过码本查找对应的向量，最后由解码器重建为视频。离散化会带来一定的信息损失。
+
+\textbf{连续潜在 Token 化。} 离散量化虽然契合语言模型，但会损失精细的视觉信息，且难以与需要连续控制的强化学习策略耦合。为此，DreamerV4 提出了连续潜在 Token 化，采用“因果 Token 化器”（Causal Tokenizer）将视频压缩为连续的潜在表示。与视频压缩网络类似，它也不使用量化操作，但严格要求在时间维度上的“因果性”，即第 \(t\) 帧的 Token 不能看到第 \(t+1\) 帧的信息。这通常通过块因果 Transformer 或因果卷积实现。Token 化器用掩码重建来训练，损失是均方误差加 LPIPS。动力学模型在这些连续表示上用 shortcut forcing 去噪，按时间顺序生成后续帧\cite{hafner2025dreamer}。由于保留了完整的连续信息，连续 Token 不仅能生成高质量视频，还能直接作为世界模型的内部状态，用于下游的规划与决策。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.4cm, minimum height=1cm,
+                align=center, font=\footnotesize},
+    op/.style={rectangle, rounded corners, draw=second, thick,
+               fill=second!15, minimum width=2.4cm, minimum height=1cm,
+               align=center, font=\footnotesize},
+    token/.style={rectangle, rounded corners, draw=third, thick,
+                  fill=third!15, minimum width=2.4cm, minimum height=1cm,
+                  align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    label/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+    % 1. 视频压缩网络
+    \node[font=\small\bfseries] at (5.5, 2.5) {(1) 视频压缩网络 (Video Compression Network)};
+    \node[box] (v1) at (-1.5, 1.2) {原始视频\\\(T \times H \times W\)};
+    \node[op] (enc1) at (2.0, 1.2) {时空编码器};
+    \node[token] (lat1) at (5.5, 1.2) {低维连续潜在空间\\\(T' \times H' \times W'\)};
+    \node[op] (gen1) at (9.0, 1.2) {扩散 / 流匹配生成};
+    \node[box] (dec1) at (12.5, 1.2) {时空解码器};
+    \draw[arrow] (v1) -- (enc1);
+    \draw[arrow] (enc1) -- (lat1);
+    \draw[arrow] (lat1) -- (gen1);
+    \draw[arrow] (gen1) -- (dec1);
+    
+    % 2. 离散码本 Token 化
+    \node[font=\small\bfseries] at (5.5, 0) {(2) 离散码本 Token 化 (Discrete Codebook)};
+    \node[box] (v2) at (-1.5, -1.3) {视频帧};
+    \node[op] (enc2) at (2.0, -1.3) {特征编码器};
+    \node[box] (feat2) at (5.5, -1.3) {连续特征};
+    \node[op, fill=second!30] (quant2) at (9.0, -1.3) {向量量化\\查表映射};
+    \node[token] (token2) at (12.5, -1.3) {离散 Token};
+    \draw[arrow] (v2) -- (enc2);
+    \draw[arrow] (enc2) -- (feat2);
+    \draw[arrow] (feat2) -- (quant2);
+    \draw[arrow] (quant2) -- (token2);
+    \node[label, below=0.1cm of quant2] {视觉词汇表};
+    
+    % 3. 连续潜在 Token 化
+    \node[font=\small\bfseries] at (5.5, -2.5) {(3) 连续潜在 Token 化 (Continuous Causal Tokenizer)};
+    \node[box] (v3) at (-1.5, -3.8) {视频序列};
+    \node[op] (enc3) at (2.0, -3.8) {因果编码器};
+    \node[token] (token3) at (5.5, -3.8) {连续 Token};
+    \node[op] (dyn3) at (9.0, -3.8) {shortcut\\去噪};
+    \node[box] (out3) at (12.5, -3.8) {预测连续 Token};
+    \draw[arrow] (v3) -- (enc3);
+    \draw[arrow] (enc3) -- (token3);
+    \draw[arrow] (token3) -- (dyn3);
+    \draw[arrow] (dyn3) -- (out3);
+    \node[label, below=0.1cm of enc3] {无未来信息泄漏};
+  \end{tikzpicture}}
+  \caption{三种视频 Token 化方案的数据流对比。(1) 视频压缩网络将视频降维到连续潜在空间进行生成；(2) 离散码本 Token 化通过 VQ-VAE 将特征映射为离散 Token，支持自回归交叉熵训练；(3) 连续潜在 Token 化采用因果编码保留连续信息，适合需要连续控制的下游任务。}
+  \label{fig:tokenization-schemes}
+\end{figure}
+
+\subsection{因果视频 Token 化}
+
+自回归视频生成要求下一 Token 预测满足\textbf{因果性}：预测当前 Token 时不能看到未来信息。VideoGPT 的因果性在 GPT 先验：tokenizer 先把视频编成离散码，再由因果 Transformer 做下一 Token 预测\cite{yan2021videogpt}。DreamerV4 则把因果性做进 Token 化器：块因果 Transformer 将每个视频帧压缩为连续表示，并通过跨空间和时间的因果注意力捕捉时空结构\cite{hafner2025dreamer}。
+
+需要因果编码时，典型实现是因果 VQ-VAE 或因果连续 Token 化器。其编码器在时间维度上使用因果卷积或因果注意力，确保第 \(t\) 帧的 Token 只依赖 \(o_{\leq t}\)；解码器则可以在训练时访问完整帧以重建，但在推理时同样按时间顺序解码。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    frame/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                  fill=structurecolor!10, minimum width=1.2cm, minimum height=1cm,
+                  align=center, font=\footnotesize},
+    token/.style={circle, draw=second, thick, fill=second!15,
+                  minimum size=1cm, align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    maskarrow/.style={->, thick, red!70, dashed},
+    label/.style={font=\footnotesize, align=center, text=black!70}
+  ]
+    % === 左图：非因果（双向）===
+    \node[font=\bfseries] at (2.1, 3.2) {(a) 非因果 (Bidirectional)};
+    \node[frame] (o1) at (0, 1.8) {\(o_1\)};
+    \node[frame] (o2) at (1.4, 1.8) {\(o_2\)};
+    \node[frame] (o3) at (2.8, 1.8) {\(o_3\)};
+    \node[frame] (o4) at (4.2, 1.8) {\(o_4\)};
+
+    \node[token] (z1) at (0, 0) {\(z_1\)};
+    \node[token] (z2) at (1.4, 0) {\(z_2\)};
+    \node[token] (z3) at (2.8, 0) {\(z_3\)};
+    \node[token] (z4) at (4.2, 0) {\(z_4\)};
+
+    % z2 感受野
+    \draw[arrow] (o1) -- (z2);
+    \draw[arrow] (o2) -- (z2);
+    \draw[arrow] (o3) -- (z2);
+    \draw[arrow] (o4) -- (z2);
+
+    \node[label, below=0.1cm of z2] {依赖 \(o_{1:4}\) (含未来信息)};
+
+    % 时间轴
+    \draw[->, thick, black!50] (-0.5, -1.5) -- (5, -1.5) node[right, font=\footnotesize] {时间};
+    \foreach \x in {0, 1.4, 2.8, 4.2} {
+      \draw[thick, black!50] (\x, -1.5) -- (\x, -1.4);
+    }
+
+    % === 右图：因果 (Causal) ===
+    \node[font=\bfseries] at (9.1, 3.2) {(b) 因果 (Causal)};
+    \node[frame] (p1) at (7, 1.8) {\(o_1\)};
+    \node[frame] (p2) at (8.4, 1.8) {\(o_2\)};
+    \node[frame] (p3) at (9.8, 1.8) {\(o_3\)};
+    \node[frame] (p4) at (11.2, 1.8) {\(o_4\)};
+
+    \node[token] (q1) at (7, 0) {\(z_1\)};
+    \node[token] (q2) at (8.4, 0) {\(z_2\)};
+    \node[token] (q3) at (9.8, 0) {\(z_3\)};
+    \node[token] (q4) at (11.2, 0) {\(z_4\)};
+
+    % q2 感受野
+    \draw[arrow] (p1) -- (q2);
+    \draw[arrow] (p2) -- (q2);
+    
+    % 未来信息阻断线 (红色虚线)
+    \draw[maskarrow] (p3) -- (q2);
+    \draw[maskarrow] (p4) -- (q2);
+    
+    % 在两条红虚线中间放置带白色背景的标签，避免文字重叠
+    \node[font=\scriptsize, text=red!80, fill=white, inner sep=1.5pt, rounded corners] at (9.4, 0.95) {Masked};
+
+    \node[label, below=0.1cm of q2] {仅依赖 \(o_{\le 2}\) (无未来泄漏)};
+
+    % 时间轴
+    \draw[->, thick, black!50] (6.5, -1.5) -- (12, -1.5) node[right, font=\footnotesize] {时间};
+    \foreach \x in {7, 8.4, 9.8, 11.2} {
+      \draw[thick, black!50] (\x, -1.5) -- (\x, -1.4);
+    }
+  \end{tikzpicture}}
+  \caption{非因果 Token 化与因果 Token 化的信息流对比。(a) 非因果模式（如图像或双向视频 Token 化）中，第 \(t\) 帧的 Token 可以“看到”未来的帧，适用于离线的全局生成；(b) 因果模式（如 DreamerV4 的因果 Token 化器）通过因果掩码阻断未来信息，确保 \(z_t\) 仅依赖 \(o_{\leq t}\)，从而严格支持在线滚动推理与自回归生成。}
+  \label{fig:causal-tokenization}
+\end{figure}
+
+因果 Token 化与第 7章 SSM 的因果序列建模有直接联系：SSM 的递归形式 \(h_t = f(h_{t-1}, x_t)\) 天然满足因果性，因此 SSM 可以作为因果 Token 化器的骨干。这一联系也说明，视频生成的 Token 化选择与序列建模架构的选择是相互关联的。
+
+\begin{table}[htbp]
+  \caption{视频 Token 化方案对比}
+  \label{tab:tokenization-comparison}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.18\textwidth}p{0.20\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{方案} & \textbf{Token 类型} & \textbf{代表模型} & \textbf{因果性} \\
+  \midrule
+  时空块编码 & 连续/离散 & Sora & 非因果（双向） \\
+  视频压缩网络 & 连续潜在 & Sora & 非因果 \\
+  离散码本 & 离散 & Genie 1 & 可配置 \\
+  连续因果 Token 化 & 连续 & DreamerV4 & 因果 \\
+  VQ-VAE tokenizer + 因果 GPT & 离散 & VideoGPT\cite{yan2021videogpt} & tokenizer 非因果，先验因果 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+% ============================================================
+
+\section{动作条件化的三种技术路线}
+
+交互式世界模型的核心要求是：模型必须对用户或智能体的动作做出正确响应。但``动作如何注入视频生成模型''本身是一个独立的技术问题。本节系统梳理三种主要技术路线，为第5.6节讨论交互式世界模型奠定基础。
+
+\subsection{显式动作条件}
+
+最直接的方式是将动作向量显式地编码为条件，注入生成过程。典型做法包括：
+
+\begin{itemize}
+  \item \textbf{动作 Token 拼接}：将动作向量通过 MLP 投影为 Token，与时空块 Token 拼接后一起输入 Transformer。这一写法常见于把动作当作额外 token 的生成模型；
+  \item \textbf{AdaLN 条件注入}：通过自适应层归一化（AdaLN）将动作信息注入每一层。动作向量经线性投影为缩放和偏移参数，调制层归一化的输出。这一方式在 DiT 架构中广泛使用。GAIA-2 的自车动作走 AdaLN，而不是把动作 token 与视频 token 拼接\cite{russell2025gaia2}；
+  \item \textbf{交叉注意力}：将动作序列作为 Key 和 Value，视频 Token 作为 Query，通过交叉注意力注入动作信息。这一方式适合动作序列较长或动作空间结构化的场景。
+\end{itemize}
+
+显式动作条件的优势在于\textbf{控制精确}：动作直接作为输入，模型可以学习动作与状态变化之间的因果映射。其局限在于\textbf{需要动作标注数据}：训练时必须提供动作-视频配对数据，而这类数据的采集成本远高于无标注视频。
+
+\subsection{潜在动作推断}
+
+为了利用海量无标注视频，Genie 1 提出了潜在动作模型（Latent Action Model, LAM）：编码器读取全部历史帧 \(x_{1:t}\) 和下一帧 \(x_{t+1}\)，从中推断离散的潜在动作，再以潜在动作为条件训练动力学模型\cite{genie2024}。
+
+\begin{definition}[潜在动作模型] \label{def:latent-action-ch5}
+潜在动作模型从历史帧和下一帧中推断隐含的动作空间。Genie 的编码器读取 \(x_{1:t}\) 和 \(x_{t+1}\)，而不是只看相邻两帧。给定编码器 $q_{\phi}(a_t \mid x_{1:t}, x_{t+1})$ 和解码器 $p_{\theta}(x_{t+1} \mid x_{1:t}, a_t)$，LAM 的训练目标是最小化重建误差，并对潜在动作施加向量量化约束。推断出的潜在动作 $a_t$ 作为动力学模型的条件，使模型能够在没有显式动作标签的情况下学习可交互的环境生成。
+\end{definition}
+
+具体而言，LAM 使用独立的 VQ-VAE 把历史帧和下一帧编码为离散潜在动作，码本大小为 8；训练完成后，\textbf{LAM 的编码器被丢弃，只保留码本}，推理时用户直接选择动作。潜在动作推断的优势在于\textbf{无需动作标注}：模型可以从互联网视频中自动学习动作空间。其局限在于\textbf{潜在动作与下游智能体动作空间可能不匹配}：Genie 从视频中推断的动作空间是离散的、抽象的，而真实机器人的动作空间是连续的、具体的。这一不匹配是交互式世界模型部署到具身智能时面临的核心挑战之一。
+
+\subsection{动作感知记忆}
+
+第三类路线将动作历史编码为记忆，通过记忆机制注入生成过程。ActWorld 提出了动作感知记忆模块：不仅记录当前动作，还记录历史动作及其对场景的影响，使模型能够响应对象级操作\cite{xiong2026actworld}。Oneira 进一步引入了显式的世界状态表（World State Table），记录场景中物体的状态及其随动作的变化\cite{yang2026oneira}。
+
+动作感知记忆的优势在于\textbf{支持长时交互}：记忆机制使模型能够记住之前动作的后果，在长时间交互中保持一致性。其挑战在于\textbf{记忆容量与检索效率}：随着交互时间延长，记忆规模增长，如何高效检索相关记忆是一个开放问题。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    basebox/.style={rectangle, rounded corners, draw=black!60, thick,
+                    minimum height=1cm, align=center, font=\footnotesize},
+    in_box/.style={basebox, draw=structurecolor, fill=structurecolor!10},
+    proc/.style={basebox, draw=second, fill=second!15},
+    out_box/.style={basebox, draw=third, fill=third!15},
+    arrow/.style={->, >=Stealth, thick, black!70},
+    title/.style={font=\small\bfseries, text=black!80, anchor=south}
+  ]
+    \node[title] at (4, 1.2) {(1) 显式动作条件};
+    \node[in_box, minimum width=2.8cm] (a1) at (0, 0) {动作 \(a_t\)};
+    \node[proc, minimum width=2.8cm] (a2) at (4, 0) {MLP / AdaLN};
+    \node[out_box, minimum width=2.8cm] (a3) at (8, 0) {视频生成};
+    \draw[arrow] (a1) -- (a2);
+    \draw[arrow] (a2) -- (a3);
+
+    \node[title] at (4, -2.0) {(2) 潜在动作推断};
+    \node[in_box, minimum width=2.2cm] (b1) at (0, -3.2) {历史帧与下一帧};
+    \node[proc, minimum width=2.2cm] (b2) at (2.66, -3.2) {LAM 编码};
+    \node[in_box, minimum width=2.2cm] (b3) at (5.33, -3.2) {潜在动作};
+    \node[out_box, minimum width=2.2cm] (b4) at (8, -3.2) {视频生成};
+    \draw[arrow] (b1) -- (b2);
+    \draw[arrow] (b2) -- (b3);
+    \draw[arrow] (b3) -- (b4);
+
+    \node[title] at (4, -5.2) {(3) 动作感知记忆};
+    \node[in_box, minimum width=2.8cm] (c1) at (0, -6.4) {动作历史};
+    \node[proc, minimum width=2.8cm] (c2) at (4, -6.4) {记忆模块};
+    \node[out_box, minimum width=2.8cm] (c3) at (8, -6.4) {视频生成};
+    \draw[arrow] (c1) -- node[above, font=\scriptsize, text=black!70] {写入更新} (c2);
+    \draw[arrow] (c2) -- (c3);
+    \draw[arrow, dashed, structurecolor!80!black] 
+      (c3.south) -- ++(0, -0.65) -| 
+      node[pos=0.25, below=2pt, font=\footnotesize, text=structurecolor!80!black] {记忆检索} 
+      (c2.south);
+  \end{tikzpicture}}
+  \caption{动作条件化的三种技术路线。(1) 显式动作条件将动作直接编码为条件；(2) 潜在动作推断从历史帧与下一帧中学习潜在动作空间；(3) 动作感知记忆通过记忆检索机制将历史动作编码，支持长时程交互。}
+  \label{fig:action-conditioning}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{动作条件化三种技术路线对比}
+  \label{tab:action-conditioning}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.18\textwidth}p{0.20\textwidth}p{0.18\textwidth}p{0.14\textwidth}}
+  \toprule
+  \textbf{路线} & \textbf{动作表示} & \textbf{注入方式} & \textbf{代表模型} & \textbf{数据需求} \\
+  \midrule
+  显式动作条件 & 连续动作向量 & Token 拼接 / AdaLN / 交叉注意力 & GAIA-2 & 动作标注 \\
+  潜在动作推断 & 离散潜在动作 & 条件 Token & Genie 1 & 无标注视频 \\
+  动作感知记忆 & 动作历史 + 状态 & 记忆检索 + 交叉注意力 & ActWorld, Oneira & 动作标注 + 交互历史 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+三种路线可以分开使用，也可以合在一起。Genie 2 以键盘和鼠标动作为显式条件。ActWorld 在显式动作条件之外，又加入了动作感知记忆。选择哪条路线，以及要不要合用，取决于数据条件、任务需求和实时性约束。第 5.6 节将在此基础上讨论交互式世界模型的三大挑战。
+\end{remark}
+
+% ============================================================
+
+\section{Sora 与 Sora 2：从视频生成到世界模拟}
+
+\subsection{DiT 架构}
+
+Sora 的核心架构是 Diffusion Transformer（DiT）\cite{peebles2023dit}\cite{openai2024sora}。DiT 将 Transformer 架构与扩散模型相结合，用 Transformer 替代了传统扩散模型中的 U-Net 骨干网络。这一架构变化的核心动机在于：Transformer 的全局注意力机制天然地适合捕捉视频中任意两个时空块之间的长程依赖关系。
+
+DiT 的核心设计包括：
+
+\begin{itemize}
+  \item \textbf{时空块编码}：将视频编码为时空块序列，每个块被投影为 Token；
+  \item \textbf{Transformer 骨干}：使用标准的 Transformer 块（自注意力 + 全连接前馈）处理 Token 序列；
+  \item \textbf{条件注入}：DiT 比较了交叉注意力、adaLN 和 adaLN-Zero，最终模型采用 adaLN-Zero。Sora 的技术报告只说明去噪时带有文本等条件，没有公开注入方式\cite{peebles2023dit,openai2024sora}；
+  \item \textbf{扩散过程}：从纯噪声出发，通过多步去噪生成目标视频。
+\end{itemize}
+
+DiT 的改动在骨干网络。它在潜变量上切块，用 Transformer 替换 U-Net，再对这块序列去噪\cite{peebles2023dit}。Sora 先把视频压进低维潜空间，再切成时空块，训练时根据带噪的块预测原来的干净块\cite{openai2024sora}。Transformer 的全局注意力可以比较任意两个时空块。
+
+\begin{note}
+Sora 使用视频压缩网络（Video Compression Network）将原始视频压缩到低维潜在空间，然后在潜在空间中进行扩散和 Transformer 处理。这一设计大幅降低了计算成本，使得模型能够处理更高分辨率和更长时长的视频。技术报告把这一步写成压缩到低维潜空间，没有给出码本。去噪网络读入带噪的时空块，并预测原来的干净块。条件怎样注入网络，报告没有说明。Sora 2 的架构也没有公开\cite{openai2024sora,openai2025sora2}。
+\end{note}
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    data/.style={rectangle, rounded corners=2pt, draw=blue!60!black, thick,
+                 fill=blue!8, minimum width=3.2cm, minimum height=0.85cm,
+                 align=center, font=\footnotesize},
+    cond/.style={rectangle, rounded corners=2pt, draw=orange!70!black, thick,
+                 fill=orange!10, minimum width=2.6cm, minimum height=0.85cm,
+                 align=center, font=\footnotesize},
+    inner/.style={rectangle, rounded corners=2pt, draw=gray!60, thick,
+                  fill=white, minimum width=3.6cm, minimum height=0.75cm,
+                  align=center, font=\footnotesize},
+    gate/.style={rectangle, rounded corners=2pt, draw=orange!70!black, thick,
+                 fill=orange!6, minimum width=2.6cm, minimum height=0.65cm,
+                 align=center, font=\footnotesize},
+    arrow/.style={->, >=Stealth, thick, gray!80},
+    cond_arrow/.style={->, >=Stealth, thick, orange!80!black, dashed},
+    mod_arrow/.style={->, >=Stealth, thick, orange!80!black, dotted},
+    res_line/.style={->, >=Stealth, thick, blue!60!black},
+    plus/.style={circle, draw=gray!60, thick, fill=white, inner sep=0pt, minimum size=0.5cm, font=\footnotesize}
+  ]
+    % 主干垂直序列（标准 adaLN-Zero DiT Block：LN -> MHA -> Scale(alpha1) -> (+) -> LN -> MLP -> Scale(alpha2) -> (+)）
+    \node[inner] (ln1) at (0, 0) {LayerNorm 1};
+    \node[inner] (attn) at (0, -1.35) {Multi-Head Attention};
+    \node[gate] (sc1) at (0, -2.55) {Scale \(\alpha_1\)};
+    \node[plus] (add1) at (0, -3.65) {\(+\)};
+    \node[inner] (ln2) at (0, -4.9) {LayerNorm 2};
+    \node[inner] (mlp) at (0, -6.25) {MLP};
+    \node[gate] (sc2) at (0, -7.45) {Scale \(\alpha_2\)};
+    \node[plus] (add2) at (0, -8.55) {\(+\)};
+
+    \draw[arrow] (ln1) -- (attn);
+    \draw[arrow] (attn) -- (sc1);
+    \draw[arrow] (sc1) -- (add1);
+    \draw[arrow] (add1) -- (ln2);
+    \draw[arrow] (ln2) -- (mlp);
+    \draw[arrow] (mlp) -- (sc2);
+    \draw[arrow] (sc2) -- (add2);
+
+    % 左侧输入分支
+    \node[data] (latent) at (-4.8, 3.1) {带噪视频潜变量 \(z_t\)};
+    \node[data] (patchify) at (-4.8, 1.55) {Patchify (时空块切分)};
+    \node[data] (pos) at (-4.8, 0) {加上位置编码};
+
+    \draw[arrow] (latent) -- (patchify);
+    \draw[arrow] (patchify) -- (pos);
+    \draw[arrow] (pos.east) -- (ln1.west);
+
+    % 两条标准残差连接：第一条从 Block 输入连至 Attention 后的 add1；第二条从 add1 输出连至 MLP 后的 add2
+    \coordinate (res1_src) at (-2.7, 0);
+    \fill[blue!60!black] (res1_src) circle (2pt);
+    \draw[res_line] (res1_src) -- (-2.7, -3.65) -- (add1.west);
+
+    \coordinate (res2_src) at (0, -4.25);
+    \fill[blue!60!black] (res2_src) circle (2pt);
+    \draw[res_line] (res2_src) -- (-2.7, -4.25) -- (-2.7, -8.55) -- (add2.west);
+
+    % 右侧条件输入与 adaLN-Zero 参数调制总线
+    \node[cond] (text) at (3.9, 3.1) {文本提示 \(c\)};
+    \node[cond] (time) at (6.9, 3.1) {时间步 \(t\)};
+    \node[cond, minimum width=5.2cm] (adaln) at (5.4, 1.55) {adaLN-Zero (MLP 回归)};
+
+    \draw[cond_arrow] (text) -- (adaln);
+    \draw[cond_arrow] (time) -- (adaln);
+
+    \coordinate (mod_bus_top) at (2.4, 1.55);
+    \coordinate (mod_bus_bot) at (2.4, -7.45);
+    \draw[mod_arrow] (adaln.west) -- (mod_bus_top);
+    \draw[mod_arrow] (mod_bus_top) -- (mod_bus_bot);
+
+    \draw[mod_arrow] (2.4, 0) -- (ln1.east);
+    \draw[mod_arrow] (2.4, -2.55) -- (sc1.east);
+    \draw[mod_arrow] (2.4, -4.9) -- (ln2.east);
+    \draw[mod_arrow] (2.4, -7.45) -- (sc2.east);
+    \foreach \y in {0, -2.55, -4.9} {
+      \fill[orange!80!black] (2.4, \y) circle (2pt);
+    }
+
+    \node[font=\scriptsize, text=orange!80!black, anchor=west, align=left] at (2.7, 0) {\(\gamma_1, \beta_1\)};
+    \node[font=\scriptsize, text=orange!80!black, anchor=west, align=left] at (2.7, -2.55) {\(\alpha_1\)};
+    \node[font=\scriptsize, text=orange!80!black, anchor=west, align=left] at (2.7, -4.9) {\(\gamma_2, \beta_2\)};
+    \node[font=\scriptsize, text=orange!80!black, anchor=west, align=left] at (2.7, -7.45) {\(\alpha_2\)};
+
+    \draw[dashed, thick, gray!50, rounded corners=4pt] (-3.1, 0.7) rectangle (3.7, -9.2);
+    \node[font=\small\bfseries, text=gray!80, anchor=south east] at (3.6, -9.15) {DiT Block \(\times L\)};
+
+    \node[data] (unpatchify) at (0, -10.3) {Final Layer (Unpatchify + Linear)};
+    \node[data] (noise_pred) at (0, -11.8) {输出去噪结果};
+
+    \draw[arrow] (add2) -- (unpatchify);
+    \draw[arrow] (unpatchify) -- (noise_pred);
+  \end{tikzpicture}}
+  \caption{DiT 块，时间步和条件经 adaLN-Zero 生成缩放、偏移与残差门控参数（$\gamma,\beta,\alpha$），注入 LayerNorm 与残差支路。最后一层输出去噪结果。}
+  \label{fig:dit-architecture-standard}
+\end{figure}
+
+\subsection{时空块与全局注意力}
+
+Sora 将视频切分为时空块，每个块同时包含位置、画面和时间信息。这一设计的核心优势在于：注意力机制可以跨越时空维度进行信息交换。
+
+传统视频扩散模型常用 3D U-Net。三维卷积核同时覆盖空间和时间，时间是卷积的一个维度。也有模型把空间注意力和时间注意力分开计算。Sora 把时空块排成一条序列，自注意力可以直接比较任意两个时空块\cite{openai2024sora}。
+
+以自注意力为例，给定 Token 序列 $\{x_1, x_2, \ldots, x_N\}$，自注意力计算每个 Token 与其他所有 Token 之间的注意力权重：
+
+\begin{equation}
+   \label{eq:self-attention}
+   \mathrm{Attention}(Q, K, V) = \mathrm{softmax}\left( \frac{Q K^\top}{\sqrt{d}} \right) V,
+\end{equation}
+
+其中 $Q$、$K$、$V$ 分别由输入序列通过线性投影得到。在 Sora 中，$Q$、$K$、$V$ 的每一行都对应于一个时空块，因此注意力权重矩阵同时编码了空间关系（同一时刻不同块之间）和时间关系（不同时刻的块之间）。
+
+\begin{remark}
+Sora 的注意力机制可以理解为一种``全局共享记忆''：模型在每个时间点上都拥有整个画面的全局上下文，任意两个时空块可以直接交换信息\cite{peebles2025interview}。这种全局上下文为画面延续提供了条件。Sora 1 的物体持久性仍然有限，见表~\ref{tab:sora1-vs-sora2}。手中的物体不会无故消失、镜头移动后角色方向保持一致，是 Sora 2 公开演示中的提升\cite{openai2025sora2}。
+\end{remark}
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=1.8cm, minimum height=0.9cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, >=Stealth, thick, structurecolor},
+    noise/.style={fill=gray!25, draw=gray!60}
+  ]
+    \node[box, noise] (b0) at (0, 0) {初始噪声\\\(z_T\)};
+    \node[box] (b1) at (2.4, 0) {去噪 \(t{=}3\)};
+    \node[box] (b2) at (4.8, 0) {去噪 \(t{=}2\)};
+    \node[box] (b3) at (7.2, 0) {去噪 \(t{=}1\)};
+    \node[box, fill=second!15] (b4) at (9.6, 0) {潜空间解码\\\(\to\) 视频};
+
+    \foreach \i in {0,1,2,3} {
+      \draw[arrow] (b\i) -- (b\the\numexpr\i+1);
+    }
+
+    \node[box, minimum width=7.2cm, minimum height=1.1cm, fill=third!10]
+      (dit) at (4.8, 1.9) {DiT Transformer 骨干（时空块全局自注意力 + 前馈网络）};
+    \foreach \i in {1,2,3} {
+      \draw[arrow] (dit.south -| b\i.north) -- (b\i.north);
+    }
+
+    \node[box, fill=second!15, minimum width=2.4cm] (cond) at (2.8, 3.4) {文本提示条件};
+    \node[box, fill=structurecolor!12, minimum width=2.8cm] (patch) at (6.8, 3.4) {潜空间时空块编码};
+    \draw[arrow] (cond) -- (dit.north -| cond);
+    \draw[arrow] (patch) -- (dit.north -| patch);
+  \end{tikzpicture}}
+  \caption{Sora 的 DiT 架构。从潜空间纯噪声出发，通过多步迭代去噪并经视频压缩网络解码生成视频；每一步去噪由 DiT 骨干在文本提示与潜空间时空块表示下完成。}
+  \label{fig:sora-dit}
+\end{figure}
+
+\subsection{Sora 2：沿用世界模拟器的说法}
+
+2025 年 9 月 30 日，OpenAI 发布 Sora 2。Sora 在 2024 年的技术报告里已经把这类视频生成模型称为 world simulator\cite{openai2024sora}；Sora 2 沿用这一说法，公开材料没有给出架构和训练目标。Sora 团队负责人 Bill Peebles 参加了 2025 年 11 月的 Sequoia 访谈；该访谈讨论生成视频、创造力和世界模型\cite{peebles2025interview}。以下讨论基于公开访谈、演示和能力观察，聚焦于可观察的能力变化及其对``世界模型''含义的启示。
+
+\textbf{能力变化}。Sora 2 相比 Sora 1 的核心提升体现在三个方面：第一，\textbf{物体持久性}：手中的物体不会无故消失，镜头移动后角色方向保持一致\cite{openai2025sora2}；第二，\textbf{物理规律模拟}：物体下落、碰撞、流体运动等行为更符合基本物理规律，例如篮球投失后会在篮板上弹开而不是``传送''进篮筐\cite{openai2025sora2}；第三，\textbf{动作逻辑}：模型对``接下来会发生什么''有更合理的判断，开始表现出初步的目标导向行为。
+
+\textbf{架构推测}。Peebles 强调，Sora 的视频模型在每个时间点上都拥有整个画面的全局上下文，注意力机制在这里变成了一种全局共享记忆\cite{peebles2025interview}。这与 5.4.2 节讨论的时空块全局注意力一脉相承。Sora 2 可能在以下方面做了改进：更大的模型规模、更长的训练视频、更强的物理先验注入（如物理仿真数据增强）、以及更精细的时空注意力设计。
+
+\textbf{角色插入}。Sora 2 允许用户将\textbf{自己、他人或真实物体插入生成场景}，需要简短录制视频和音频来捕捉外观与声音。OpenAI 博文把这一功能称为 characters；Sequoia 访谈中出现了 Cameo 这一名称\cite{openai2025sora2,peebles2025interview}。
+
+\begin{table}[htbp]
+  \caption{Sora 1 与 Sora 2 能力对比（基于公开信息）}
+  \label{tab:sora1-vs-sora2}
+  \centering
+  \small
+  \begin{tabular}{p{0.18\textwidth}p{0.30\textwidth}p{0.30\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{Sora 1（2024.02）} & \textbf{Sora 2（2025.09）} \\
+  \midrule
+  核心架构 & DiT + 视频压缩网络 & 未公开（推测为升级版 DiT + 物理先验） \\
+  物体持久性 & 有限 & 显著提升 \\
+  物理一致性 & 弱 & 明显改善 \\
+  动作逻辑 & 弱 & 初步的目标导向行为 \\
+  交互能力 & 无实时动作交互 & characters 形象插入 \\
+  定位 & 技术报告称为世界模拟器 & 沿用世界模拟器的说法 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+Sora 2 的核心转变在于：公开演示里，物体持久性、物理规律和动作逻辑都比 Sora 1 更稳定\cite{openai2025sora2}。公开材料没有给出架构，这里根据公开演示讨论可观察的能力变化。这一转变与第 1章中世界模型从``被动知识表示''向``主动预测系统''的范式迁移相呼应。
+\end{remark}
+
+% ============================================================
+
+\section{Genie 系列：从 Genie 1 到 Genie 3}
+
+\subsection{Genie 1：从视频生成到可交互环境}
+
+2024 年 2 月，Google DeepMind 发布了 Genie，将视频生成从被动观看推进到可交互\cite{genie2024}。Genie 1 按帧交互，推理速度约每秒 1 帧。文本提示先由图像模型生成起始画面，Genie 1 再从这张图像接着生成。
+
+Genie 的技术架构包括三个核心组件\cite{genie2024}：
+
+\begin{itemize}
+  \item \textbf{视频分词器（Video Tokenizer）}：将视频压缩为离散 Token 序列，学习一套``视觉词汇''。视频分词器使用 VQ-VAE 风格的架构，编码器将视频压缩为离散码本索引，解码器从码本索引重建视频；
+  \item \textbf{动力学模型}：根据过去帧和潜在动作预测下一帧。每一帧内部用 MaskGIT，随机掩码后以交叉熵训练；推理时每帧大约做 25 步掩码采样\cite{genie2024}；
+  \item \textbf{动作推断模块（Latent Action Model）}：从视频中推断潜在的动作空间，使模型能够响应交互。动作推断模块使用 VQ-VAE 风格的架构，将历史帧与下一帧编码为离散的潜在动作。
+\end{itemize}
+
+Genie 的关键创新在于：它不从游戏的内部控制信号中学习动作，而是通过观看人们在视频中的交互方式来推断动作空间。具体来说，Genie 使用 5.3.2 节介绍的潜在动作模型，将历史帧与下一帧的变化编码为离散的潜在动作，然后训练动力学模型在给定潜在动作的条件下预测下一帧。视频分词器的码本有 1024 个码。LAM 的码本有 8 个码，嵌入维 32，便于用户选择动作。训练时由 LAM 提供动作标签；推理时保留码本，其余部分舍弃，改由用户直接选动作\cite{genie2024}。Genie 1 的参数量约 \textbf{11B}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=1.6cm, minimum height=0.8cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    codebook/.style={rectangle, draw=second, thick, fill=second!15,
+                     minimum width=1.2cm, minimum height=0.6cm, font=\footnotesize}
+  ]
+    \node[box] (o_t) at (0,0) {$o_{1:t}$};
+    \node[box] (o_next) at (0,-2) {$o_{t+1}$};
+
+    \node[box] (enc) at (2.5,-1) {编码器 $q_\phi$};
+    \node[codebook] (e) at (4.5,-1) {码本 $e$};
+
+    \node[box, fill=third!15] (a_t) at (6.5,-1) {$a_t$};
+
+    \node[box] (dec) at (8.5,-1) {解码器 $p_\theta$};
+    \node[box] (rec) at (10.5,-1) {重建 $\hat{o}_{t+1}$};
+
+    \draw[arrow] (o_t) -- (enc);
+    \draw[arrow] (o_next) -- (enc);
+    \draw[arrow] (enc) -- (e);
+    \draw[arrow] (e) -- (a_t);
+    \draw[arrow] (a_t) -- (dec);
+    \draw[arrow] (o_t) -- (5.5,0) -| (dec);
+    \draw[arrow] (dec) -- (rec);
+
+    \node[font=\footnotesize, below=0.1cm of e] {向量量化约束};
+  \end{tikzpicture}}
+  \caption{Genie 的潜在动作模型（LAM）。LAM 从历史帧 $o_{1:t}$ 与下一帧 $o_{t+1}$ 中推断出离散的潜在动作 $a_t$，并以此训练动力学模型。}
+  \label{fig:genie-lam}
+\end{figure}
+
+\subsection{Genie 2：从短时交互生成到更长交互视频}
+
+2024 年 12 月，Google DeepMind 发布了 Genie 2，将 Genie 1 的短时交互生成扩展到更长的交互视频\cite{genie2-2024}。Genie 2 能够从单张图像或文本提示生成可交互的 3D 环境，持续时间可达一分钟。
+
+Genie 2 的关键技术包括：
+
+\begin{itemize}
+  \item \textbf{自回归潜在扩散}：视频经自编码器得到潜在帧，再交给带因果掩码的 Transformer 动力学模型。推理时按帧生成，每一步以键盘和鼠标动作为条件，并用无分类器引导提高动作可控性\cite{genie2-2024}；
+  \item \textbf{实时交互}：博客中的示例由未蒸馏的基座模型生成。蒸馏后的模型可以实时交互，但画质下降\cite{genie2-2024}；
+\end{itemize}
+
+Genie 2 能够生成多种类型的 3D 环境，包括写实景观、幻想场景、室内空间等，并支持第一人称和第三人称视角切换。
+
+\subsection{Genie 3：实时交互世界模型}
+
+2025 年 8 月 5 日，Google DeepMind 以有限研究预览的形式发布了 Genie 3。给定文本提示后，它可以生成可实时导航的世界，速度为每秒 24 帧，分辨率为 720p，场景一致性可持续数分钟。DeepMind 称这是他们首个支持实时交互的世界模型。架构没有公开\cite{parker-holder2025genie3}。
+
+Genie 3 的核心能力包括：
+
+\begin{itemize}
+  \item \textbf{长时一致性}。DeepMind 博客将这一长时一致性称为涌现能力。Genie 3 生成的环境在数分钟内大体保持一致，视觉记忆可以回溯到大约一分钟前。用户回到先前到过的位置时，模型需要用到那时的信息\cite{parker-holder2025genie3}。
+  \item \textbf{可提示世界事件}。用户可以通过文本指令动态修改虚拟世界，例如``添加一群鹿''或``改变天气条件''。模型会相应地改变环境\cite{parker-holder2025genie3}。
+  \item \textbf{物理属性建模}。Genie 3 能够模拟水和光照等自然现象，以及复杂的环境交互\cite{parker-holder2025genie3}。DeepMind 展示了 Genie 3 在模拟自然世界、动画与虚构场景、以及探索地点和历史场景等方面的能力。
+\end{itemize}
+
+Genie 3 的核心技术挑战在于：在自回归生成每一帧时，模型需要考虑随时间增长的已有轨迹。DeepMind 团队指出，实现高可控性和实时交互需要``重大的技术突破''\cite{parker-holder2025genie3}。Genie 3 的自回归生成方式意味着它逐帧生成，基于初始提示和持续的用户交互，在动态生成帧的同时保持视觉连贯性\cite{parker-holder2025genie3}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    stage/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                  fill=structurecolor!10, minimum width=3.4cm, minimum height=1.8cm,
+                  align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    label/.style={font=\footnotesize, align=center}
+  ]
+    \node[stage] (g1) at (0,0) {\textbf{Genie 1}\\单帧可交互环境\\潜在动作模型};
+    \node[stage, fill=second!15] (g2) at (4.5,0) {\textbf{Genie 2}\\长视频生成\\自回归潜在扩散};
+    \node[stage, fill=third!15] (g3) at (9,0) {\textbf{Genie 3}\\实时交互世界模型\\24 FPS, 720p};
+
+    \draw[arrow] (g1) -- (g2);
+    \draw[arrow] (g2) -- (g3);
+
+    \node[label, below=0.1cm of g1] {2024.02};
+    \node[label, below=0.1cm of g2] {2024.12};
+    \node[label, below=0.1cm of g3] {2025.08};
+  \end{tikzpicture}}
+  \caption{Genie 系列模型演进。从 Genie 1 的单帧可交互环境，到 Genie 2 的长视频生成，再到 Genie 3 的实时交互世界模型，交互能力和一致性持续提升。}
+  \label{fig:genie-evolution}
+\end{figure}
+
+\begin{note}
+Genie 3 的实时交互能力标志着视频生成世界模型开始支持实时交互。与 Sora 2 将自身定位为``世界模拟器''不同，Genie 3 将自身定位为``可交互的世界模型''，用户不仅可以看到生成的视频，还可以在其中实时导航和操作。Genie 3 能交互生成画面，输出的是可导航的环境。机器人关节指令属于第 10章的 WAM。
+\end{note}
+
+% ============================================================
+
+\section{交互式世界模型：动作可控性、长时记忆、实时响应}
+
+交互式世界模型是视频生成世界模型的前沿方向。2026 年发表的综述《Towards Interactive Video World Modeling: Frontiers, Challenges, Benchmarks, and Future Trends》系统梳理了这一领域的研究趋势、技术挑战和评测基准\cite{liu2026interactive}。近期工作把用户动作写入状态转移，使视频或 3D 生成可以按动作交互，并提高对世界演化的可控性\cite{liu2026interactive}。
+
+本节按该综述提出的三大核心挑战，即\textbf{动作条件可控性}、\textbf{长时程交互与记忆}、\textbf{动作跟随响应性}，来组织讨论。每个挑战下按``问题—技术路线—代表工作''三层展开，避免罗列论文。
+
+\begin{definition}[交互式世界模型] \label{def:interactive-wm}
+交互式世界模型是一类能够接受用户动作输入并实时生成相应环境响应的世界模型。与传统的被动预测模型不同，交互式世界模型需要满足三个核心要求：（1）动作条件可控性：模型对用户动作做出正确响应；（2）长时程交互与记忆：模型在长时间交互中保持场景一致性；（3）动作跟随响应性：模型在实时约束下准确执行动作条件生成。
+\end{definition}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    center/.style={circle, draw=structurecolor, thick, fill=structurecolor!15,
+                   minimum size=2.4cm, align=center, font=\small\bfseries},
+    ch/.style={rectangle, rounded corners, draw=second, thick,
+               fill=second!10, minimum width=3.6cm, minimum height=1.2cm,
+               align=center, font=\footnotesize},
+    arrow/.style={thick, structurecolor}
+  ]
+    \node[center] (c) at (0,0) {交互式\\世界模型};
+    \node[ch] (d1) at (0,3) {动作条件可控性\\动作→状态映射};
+    \node[ch] (d2) at (5,0) {长时程交互与记忆\\持续状态核};
+    \node[ch] (d3) at (0,-3) {动作跟随响应性\\实时约束};
+    \node[ch, fill=third!15] (d4) at (-5,0) {评测与部署\\第13章展开};
+    \foreach \d in {d1,d2,d3,d4} {
+      \draw[arrow] (c) -- (\d);
+    }
+  \end{tikzpicture}}
+  \caption{交互式世界模型的三大核心挑战与评测部署关系。动作条件可控性关注动作注入；长时程交互与记忆关注持续状态核；动作跟随响应性关注实时约束。}
+  \label{fig:interactive-challenges}
+\end{figure}
+
+\subsection{动作条件可控性}
+
+\textbf{问题}。动作条件可控性要求模型根据用户输入的动作（如键盘按键、鼠标移动、文本指令）生成对应的环境变化。核心困难在于：动作空间如何表示？动作如何注入生成过程？如何保证动作与状态变化之间的因果关系？
+
+\textbf{技术路线}。如 5.3 节所述，动作条件化有显式动作条件、潜在动作推断和动作感知记忆三条路线。在交互式世界模型中，三条路线分别对应不同的控制粒度：
+
+\begin{itemize}
+  \item \textbf{显式动作条件}适合相机运动、自车动作等低维连续控制。LingBot-World 2.0 支持多样化的交互元素和智能体框架\cite{lingbot2026}；Matrix-Game 3.0 通过实时流式交互和长时记忆实现高可控性的世界演化\cite{matrixgame3-2026}；
+  \item \textbf{潜在动作推断}适合从无标注视频中学习动作空间。Genie 1 是这一路线的代表；Genie 2 改为键盘和鼠标等显式动作条件；
+  \item \textbf{动作感知记忆}适合对象级操作和长时交互。ActWorld 将导航中心的生成器扩展到支持对象交互，通过动作感知记忆模块记录交互历史，使模型能够响应对象级操作\cite{xiong2026actworld}。Oneira 通过编码智能体管理的显式可扩展世界状态来闭合生成与交互之间的回路，使用世界状态表（World State Table）记录场景中的物体及其状态，使新生成的对象能够保持一致性并支持长期交互\cite{yang2026oneira}。
+\end{itemize}
+
+\textbf{代表工作对比}。表~\ref{tab:action-controllability} 从动作空间、注入方式和控制粒度三个维度对比代表性工作。
+
+\begin{table}[htbp]
+  \caption{动作条件可控性代表工作对比}
+  \label{tab:action-controllability}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.18\textwidth}p{0.20\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{模型} & \textbf{动作空间} & \textbf{注入方式} & \textbf{控制粒度} \\
+  \midrule
+  Genie 3 & 未公开 & 未公开 & 环境级 \\
+  ActWorld & 对象操作 & 动作感知记忆 & 对象级 \\
+  Oneira & 世界状态操作 & 世界状态表 & 对象级 \\
+  LingBot-World 2.0 & 多样化交互 & 流式条件 & 环境级 \\
+  Matrix-Game 3.0 & 实时交互 & 流式 + 长时记忆 & 环境级 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{长时程交互与记忆}
+
+\textbf{问题}。随着交互时间的延长，模型需要记住之前交互的内容，并在用户返回已探索区域时保持一致性。这要求世界模型具备持久化的记忆机制。核心困难在于：记忆容量如何扩展？如何高效检索相关记忆？如何保证记忆与当前生成的一致性？
+
+\textbf{技术路线}。长时记忆的技术路线可以归纳为三类：
+
+\begin{itemize}
+  \item \textbf{隐式记忆}：不另建独立记忆网络，而把历史交互留在注意力与缓存里。ReWorld 用位姿索引注意力作为隐式记忆，配合有界 KV cache 和按位姿检索的 landmark bank，使模型能够在长时间交互中保持场景一致性\cite{reworld2026}；
+  \item \textbf{层次化记忆}：通过多层次的记忆结构组织不同时间尺度的信息。Infinite-World 通过无位姿层次记忆将交互式世界模型扩展到 1000 帧的时间跨度\cite{infinite-world2026}；WorldDirector 通过持久动态记忆构建可控世界模拟器，将语义运动编排与视觉生成解耦\cite{worlddirector2026}；
+  \item \textbf{持续状态核}：维护一个独立于观测持续演化的内部世界状态。这一路线与第 13章 WRBench 基准测试的核心能力直接对应。
+\end{itemize}
+
+\begin{definition}[持续状态核] \label{def:persistent-state-core-ch5}
+持续状态核是指世界模型维护一个内部世界状态的能力，该状态独立于观测持续演化。即使相机不观察某个物体，该物体仍然存在并按照物理规律运动。这一能力是交互式世界模型区别于被动视频生成模型的关键特征，也是第 13章中 WRBench 基准所测试的核心能力。
+\end{definition}
+
+\textbf{代表工作}。除上述工作外，IOI（Interactive Object Interaction）提出了解耦运动学和物理学的交互式世界模型方法，在实现最先进模拟性能的同时，对未见过的分布外任务展现出鲁棒的零样本泛化能力\cite{ioi2026}。$\omega$-EVA 提出了``想象—验证—行动''的潜在交互世界模型框架，在每一步交互中先想象可能的未来状态，再通过验证机制筛选合理的状态转移，最后执行动作\cite{omega-eva2026}。
+
+\begin{note}
+长时程交互与记忆的核心挑战可以用``房间探索''作类比。假设你在一个虚拟房间中探索，第一次进入房间时看到桌子上有一个杯子。然后你离开房间，在走廊里走了一圈，几分钟后重新进入房间。理想情况下，杯子应该还在桌子上，位置和外观不变。但当前的世界模型在重新进入房间时，可能会生成一个完全不同的场景，因为模型``忘记''了之前看到的内容。
+\end{note}
+
+\subsection{动作跟随响应性}
+
+\textbf{问题}。动作跟随响应性关注模型在实时约束下准确执行动作条件生成的能力。这要求模型在保持视觉质量的同时，以足够高的帧率生成视频。核心困难在于：视频生成的每帧计算成本高，实时交互要求毫秒级延迟；长时记忆增加计算负担，进一步压缩实时预算。
+
+\textbf{技术路线}。动作跟随响应性的技术路线可以归纳为三类：
+
+\begin{itemize}
+  \item \textbf{模型压缩与蒸馏}：通过减少模型规模或蒸馏到轻量模型降低推理成本。Vid2World 提出将视频扩散模型改造为交互式世界模型的方法，通过增量式动作条件化实现实时交互\cite{vid2world2025}；
+  \item \textbf{专用硬件加速}：利用 NPU、专用加速器等硬件提升推理速度。MoWorld 提出了首个基于 NPU 的实时交互世界模型，实现了 50 FPS 的生成速度，同时端到端部署成本降低 30\%-50\%\cite{moworld2026}；
+  \item \textbf{系统级优化}：通过缓存、调度、会话迁移等系统技术降低端到端延迟。Stateful Worlds, Stateless Elasticity 提出了精确状态服务框架 WorldMove，支持在 18.8 毫秒内完成实时会话迁移\cite{stateful-worlds2026}。
+\end{itemize}
+
+\begin{table}[htbp]
+  \caption{动作跟随响应性代表工作对比}
+  \label{tab:response-latency}
+  \centering
+  \small
+  \begin{tabular}{p{0.15\textwidth}p{0.16\textwidth}p{0.30\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{模型} & \textbf{技术路线} & \textbf{核心机制} & \textbf{性能} \\
+  \midrule
+  Genie 3 & 自回归生成 & 逐帧自回归生成；\newline 架构未公开 & 24 FPS，720p \\
+  MoWorld & NPU 加速 & 去噪步蒸馏，并在 NPU 上做混合精度并行推理 & 最高约 50 FPS \\
+  Vid2World & 视频扩散改造 & 把视频扩散改成因果生成，并按帧注入动作 & 论文未报告帧率 \\
+  Stateful Worlds & 会话迁移 & WorldMove 按位精确地搬移会话缓存 & 同节点迁移 18.8 ms \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{其他代表工作与技术成熟度}
+
+除上述按三大挑战组织的工作外，交互式世界模型领域还涌现了大量代表性工作，涵盖机器人操作、物理感知生成、动作泛化等方向：
+
+\begin{itemize}
+  \item \textbf{GeniWorld}\cite{geniworld2026}：通过视觉动作实现可泛化的交互式机器人操作世界模型；
+  \item \textbf{IRASim}\cite{irasim2024}：机器人操作的细粒度交互式世界模型；
+  \item \textbf{DWS}\cite{dws2025}：将预训练视频生成模型作为世界模拟器，支持交互式探索；
+  \item \textbf{VideoAgent}\cite{videoagent2024}：自改进的视频生成智能体，通过自我评估和迭代优化提升生成质量；
+  \item \textbf{WISA}\cite{wisa2025}：物理感知的文本到视频生成世界模拟器助手；
+  \item \textbf{Force Prompting}\cite{force-prompting2025}：视频生成模型学习并泛化基于物理的控制信号；
+  \item \textbf{AVID}\cite{avid2024}：将视频扩散模型适配为世界模型，支持动作条件生成。
+\end{itemize}
+
+为帮助读者快速定位不同工作的技术成熟度，表~\ref{tab:interactive-wm-comparison} 从实时性、长时一致性和动作精度三个维度对代表性工作进行定性评估（高/中/低）。
+
+\begin{table}[htbp]
+  \caption{交互式世界模型代表工作技术成熟度对比}
+  \label{tab:interactive-wm-comparison}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.14\textwidth}p{0.18\textwidth}p{0.18\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{模型} & \textbf{实时性} & \textbf{长时一致性} & \textbf{动作精度} & \textbf{发表年份} \\
+  \midrule
+  Genie 3 & 高（24 FPS） & 中 & 中 & 2025 \\
+  MoWorld & 高（50 FPS） & 中 & 中 & 2026 \\
+  ActWorld & 中 & 中 & 高（对象级） & 2026 \\
+  Oneira & 中 & 高（世界状态表） & 高（对象级） & 2026 \\
+  ReWorld & 中 & 高 & 中 & 2026 \\
+  Infinite-World & 中 & 高（1000 帧） & 中 & 2026 \\
+  Vid2World & 未报告 & 低 & 中 & 2026 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{note}
+交互式世界模型的评测需要关注四个应用领域：开放世界探索、游戏引擎、自动驾驶和机器人\cite{liu2026interactive}。每个领域对交互式世界模型的需求不同：开放世界探索强调场景的多样性和可探索性；游戏引擎强调实时性和动作响应；自动驾驶强调物理一致性和安全性；机器人强调操作精度和对象级交互。其中已写入第13章的基准在第13.2节讨论；本章未展开的基准以所引文献为准。
+\end{note}
+
+% ============================================================
+
+\section{视频生成作为世界模型的争议与物理边界}
+
+\subsection{支持与反对的论据}
+
+``视频生成是否等价于世界建模''是当前世界模型研究中最激烈的争论之一。
+
+支持者认为，视频生成模型在生成视频的过程中，必然内化了关于世界如何运作的知识。如果模型能够生成具有时间连贯性、物体持久性和物理合理性的视频，那么它必然学习了某种形式的世界模型。Sora 2 的物体持久性和 Genie 3 的实时交互能力被视为支持这一观点的证据。OpenAI 将 Sora 2 定位为``世界模拟器''，也反映了这一立场\cite{openai2025sora2}。
+
+反对者指出，视频生成模型可能只是在匹配视觉模式，而非真正理解物理规律。Kang 等人\cite{kang2025physical}的研究明确表明，视频生成模型在分布外场景中明显失败，且表现出``基于案例''的泛化行为，而非抽象出通用物理规则。World Models' Last Exam in Physics 的结果也表明，即使是最先进的视频生成模型，在物理一致性方面的得分也仅为 57.76 分\cite{gao2026lastExam}。此外，视频生成模型通常缺乏动作接口，无法进行反事实推理或主动干预\cite{li2025embodiedsurvey}。
+
+\begin{remark}
+Physics-IQ 与 World Models' Last Exam in Physics 的受控物理测试见第13.2节。Kang 等人的分布外结果与 Morpheus 等其他基准，以所引文献为准\cite{kang2025physical,morpheus}。
+\end{remark}
+
+\subsection{感知-功能差距}
+
+WorldArena（2026）对 14 个代表性模型的系统评估揭示了``显著的感知-功能性差距：高视觉质量不一定转化为强具身任务能力''\cite{shang2026worldarena}。World-in-World 平台进一步发现\cite{zhang2026worldinworld}：
+
+\begin{itemize}
+  \item \textbf{视觉质量不等于任务成功}，可控性更重要；
+  \item \textbf{动作-观测数据的后训练扩展比升级预训练视频生成器更有效}，作者据此给出具身场景下世界模型的首个``数据缩放定律''；
+  \item \textbf{分配更多推理时计算可以让世界模型显著提升闭环性能}。
+\end{itemize}
+
+\begin{remark}
+按第2.3节的模型偏差框架，“感知-功能差距”是生成式路线的特有偏差形态。它本质上是\textbf{优化目标错位}：训练目标（像素级生成损失）与部署目标（动作条件闭环成功）不重合。因此，模型可以生成视觉上无可挑剔的未来，却在动作跟随与决策支持上完全失效。这与决策型路线的“模型利用”不同：后者是策略主动寻找模型误差，前者是模型根本没有学会动作因果。
+\end{remark}
+
+\subsection{核心局限}
+
+当前视频生成世界模型面临的核心局限包括：
+
+\begin{itemize}
+  \item \textbf{缺乏 3D 一致性}：视频生成模型通常在 2D 像素空间中操作，难以保证生成视频在 3D 空间中的一致性。当相机视角变化时，同一物体的外观可能发生不一致的变化\cite{li2025embodiedsurvey}。WorldMark 通过 World Consistency 等维度，系统评估了这一局限\cite{worldmark2026}；
+  \item \textbf{物理连贯性不足}：生成视频可能违反质量守恒、动量守恒等基本物理定律\cite{gao2026lastExam}；
+  \item \textbf{时间推理能力弱}：难以进行长时域的时间推理和因果推断。模型可以生成短时间内看起来合理的视频，但在长时域上容易出现逻辑矛盾\cite{li2025embodiedsurvey}；
+  \item \textbf{缺乏动作接口}：大多数视频生成模型只生成观测，不生成动作，无法支持闭环决策。即使像 Genie 这样的可交互模型，其动作空间也是从视频中推断的，与下游智能体的动作空间可能不匹配\cite{li2025embodiedsurvey}；
+  \item \textbf{误差累积}：自回归生成中，早期预测误差会逐步累积，导致长时预测发散。虽然扩散生成在一定程度上缓解了这一问题，但多步去噪本身也引入了误差累积\cite{li2025embodiedsurvey}。
+\end{itemize}
+
+\subsection{物理一致性的技术改进路径}
+
+``物理一致性差''并非无解的问题。近年来，研究者从数据、训练目标、架构和推理四个层面探索改进路径。
+
+\textbf{数据层面}。物理仿真数据增强是直接有效的手段：将物理引擎生成的仿真视频混入训练数据，为模型提供物理一致的监督信号。Physion++ 是带物理属性标注的评测基准，用来诊断模型是否理解物理，而不是训练数据集\cite{physion2023}。
+
+\textbf{训练目标层面}。物理约束损失将质量守恒、动量守恒、接触约束等作为正则项加入训练目标：
+\begin{equation}
+   \label{eq:physics-regularized-video}
+   \mathcal{L}_{\text{total}} = \mathcal{L}_{\text{gen}} + \lambda_{\text{phys}} \mathcal{L}_{\text{physics}},
+\end{equation}
+其中 $\mathcal{L}_{\text{gen}}$ 为生成损失，$\mathcal{L}_{\text{physics}}$ 为物理约束损失。此外，因果一致性正则化通过约束模型对动作的响应符合因果方向，减少虚假相关。
+
+\textbf{架构层面}。PhysDreamer 从视频生成模型的动力学先验中估计材质场，再用可微分物质点法合成交互，而不是把物理引擎直接嵌进生成器内部\cite{physdreamer2024}。另一条路线是采用 JEPA 式表征预测（第 6章），在抽象表征空间中进行预测，天然地过滤掉与物理无关的视觉细节。
+
+\textbf{推理层面}。测试时物理验证与重采样：生成候选视频后，用物理验证器检查其物理一致性，对不一致的样本重新采样。这一方法计算成本高，但可以作为后处理步骤提升物理一致性。
+
+\begin{note}
+上述改进路径各有局限。数据增强受限于仿真-真实差距；物理约束损失需要可微的物理模型；PhysDreamer 所用的可微物质点仿真也会增加计算成本；测试时验证增加推理延迟。物理一致性的根本解决可能需要多种路径的结合，以及第 8章 3D/4D 几何表征和第 10章 WAM 动作条件化的协同。
+\end{note}
+
+\subsection{从视频生成到 3D/4D 世界模型的过渡}
+
+视频生成模型与第 8章的 3D/4D 世界模型并非平行对立的两条路，而是``维度生长''（第 8章 8.1 节）的不同阶段。视频生成模型的时空块编码\textbf{隐含}了 3D 结构，但不\textbf{显式}维护 3D 几何。从视频生成到 3D/4D 的过渡体现在三个层面：
+
+\begin{itemize}
+  \item \textbf{3D 先验注入}：部分视频生成工作引入相机控制、3D-aware diffusion 等技术，在生成过程中注入 3D 先验。这些工作可以看作视频生成向 3D 世界模型的过渡形态；
+  \item \textbf{持续状态与 3D 表征}：持续状态核是本书和第 13 章 WRBench 使用的诊断概念，公开材料没有把它写成 Genie 3 的具名模块。维持未被观察区域的一致性，可以靠隐式记忆，也可以靠第 8 章的显式几何（NeRF、3DGS、占据栅格）；
+  \item \textbf{统一优化}：第 8章 AETHER\cite{aether2025} 的工作尝试统一 4D 重建、动作条件预测和目标条件规划，代表了从``视频生成''向``几何感知统一世界模型''的演进方向。
+\end{itemize}
+
+第 8章将系统讨论 NeRF、3DGS、占据预测等显式 3D 表征如何弥补视频生成模型在 3D 一致性上的局限。读者可以将第 5章与第 8章对照阅读，理解从 2D 视频生成到 3D/4D 世界模型的维度生长逻辑。
+
+\subsection{与潜在状态世界模型的对比}
+
+视频生成世界模型与经典潜在状态世界模型（如 RSSM）的核心差异在于预测空间的选择：
+
+\begin{itemize}
+  \item \textbf{预测空间}：视频生成在像素/Token 空间预测，RSSM 在紧凑潜在空间预测；
+  \item \textbf{表征粒度}：视频生成保留全部视觉细节，RSSM 在主要由重建学到的紧凑潜空间中预测，表征仍可能带有与决策无关的视觉细节；
+  \item \textbf{计算成本}：视频生成计算成本高，RSSM 计算成本低；
+  \item \textbf{物理理解}：视频生成在物理一致性上表现较弱，RSSM 在潜在空间中更容易嵌入物理约束；
+  \item \textbf{交互能力}：视频生成（如 Genie 3）支持实时交互，RSSM 天然支持闭环决策；
+  \item \textbf{数据需求}：视频生成需要大规模视频数据，RSSM 可以在少量交互数据上训练。
+\end{itemize}
+
+\begin{table}[htbp]
+  \caption{视频生成世界模型与潜在状态世界模型对比}
+  \label{tab:video-vs-latent}
+  \centering
+  \small
+  \begin{tabular}{p{0.18\textwidth}p{0.32\textwidth}p{0.32\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{视频生成世界模型} & \textbf{潜在状态世界模型} \\
+  \midrule
+  预测空间 & 像素/Token 空间 & 紧凑潜在空间 \\
+  代表模型 & Sora 2, Genie 3 & RSSM, DreamerV4, PlaNet \\
+  表征粒度 & 保留全部视觉细节 & 紧凑潜空间，仍可能含决策无关细节 \\
+  计算成本 & 高 & 低 \\
+  物理理解 & 弱（依赖数据统计） & 较强（可嵌入约束） \\
+  3D 一致性 & 弱（Orbia\cite{orbia2026} 评估重点） & 不直接适用 \\
+  交互能力 & 支持实时交互（Genie 3） & 天然支持 \\
+  数据需求 & 大规模视频数据 & 少量交互数据 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{评估挑战简述}
+
+视频生成世界模型的评估有其特有挑战。常用指标（FVD、FID、PSNR、SSIM、LPIPS）主要衡量视觉质量，不衡量物理一致性或动作响应。视频生成特有的评估维度包括：长时一致性（滚动扩展后是否忘记之前内容）、动作跟随精度（生成是否响应动作条件）、3D 一致性（视角变化后几何是否一致）。
+
+第 13章将系统讨论 L0--L7 评测阶梯和 WorldModelBench、Physics-IQ、WorldArena、World-in-World 等基准，以及闭环评测的方法论。评估视频生成世界模型时，视觉质量要和物理一致性、动作响应、闭环效用放在一起看。
+
+\begin{remark}
+视频生成世界模型与潜在状态世界模型并非互斥。一些工作尝试将两者结合：用视频生成模型提供高保真视觉预测，用潜在状态模型提供紧凑决策表征。这一融合趋势将在第 10章的 World Action Model 中进一步讨论。此外，JEPA 范式（第 6章）通过在高维表征空间中进行预测，试图在视觉细节和抽象表征之间找到平衡。
+\end{remark}
+
+% ============================================================
+
+\section{视频生成世界模型与 LLM 的融合趋势}
+
+2025--2026年，视频生成世界模型与大型语言模型（LLM）的融合成为一个新兴方向。这一融合与第 6章 JEPA-LLM 对齐、第 10章 WAM 的``推理-想象-行动''闭环形成呼应。本节简要概览三条融合路径。
+
+\textbf{LLM 作为视频生成的“导演”}。LLM 可以负责任务分解、场景规划和叙事结构，将高层指令转化为视频生成模型可执行的条件序列。VideoAgent 是带视觉语言模型与环境反馈的自改进视频计划生成：系统根据反馈评估当前计划，再迭代修正\cite{videoagent2024}。这一路径将 LLM 的语义理解能力与视频生成模型的视觉生成能力结合。
+
+\textbf{视频生成模型作为 LLM 的“想象引擎”}。视频生成模型可以为 LLM 提供物理世界的模拟能力，使 LLM 能够在``想象''中评估动作后果。MindJourney 利用世界模型进行测试时空间推理扩展，让 LLM 在推理过程中调用视频生成模型模拟可能的未来\cite{mindjourney2025}。这一路径与第 10章 VLA/WAM 的融合趋势密切相关：LLM 提供语义理解和任务规划，世界模型提供物理预测和动作后果评估。
+
+\textbf{联合训练与表征对齐}。更紧密的融合是将视频生成模型与 LLM 联合训练或表征对齐。WorldLLM 利用好奇心驱动的理论构建提升 LLM 的世界建模能力\cite{worldllm2025}；一些工作尝试将视频生成模型的潜在表征投影到 LLM 的 token 空间，使 LLM 能够直接``阅读''视频世界模型的内部状态。
+
+\begin{remark}
+视频生成与 LLM 的融合尚处于早期阶段。当前的主要挑战包括：视频生成模型的推理速度远慢于 LLM，难以支持实时``想象-推理''循环；视频表征与语言表征的语义对齐仍不充分；联合训练的计算成本极高。第 10章将系统讨论 WAM 如何通过统一世界建模与动作生成，部分缓解这些问题。
+\end{remark}
+
+
+% ============================================================
+\section{本章小结}
+\label{sec:summary-ch5}
+% ============================================================
+
+本章系统介绍了视频生成世界模型的技术原理、代表模型与核心争议。第5.1节介绍了生成式世界模型的两大基本范式，即自回归生成和扩散生成，并对比了 $\epsilon$-prediction、v-prediction、flow matching 与下一 Token 预测等训练目标。第5.2节详细剖析了视频 Token 化的关键技术，包括时空块编码、视频压缩网络、离散码本 Token 化、连续潜在 Token 化，以及支持在线滚动的因果视频 Token 化。第5.3节从动作如何注入生成模型的角度，系统梳理了动作条件化的三种技术路线（显式动作条件、潜在动作推断、动作感知记忆），为理解交互式世界模型奠定了技术基础。
+
+第5.4节介绍了 Sora 的 Diffusion Transformer（DiT）架构、时空块全局注意力机制，以及 Sora 2 沿用世界模拟器说法、但未公开架构。第5.5节梳理了 Genie 系列的演进脉络，从 Genie 1 基于潜在动作模型的短时交互生成，到 Genie 2 的更长交互视频，再到 Genie 3 实现 24 FPS、720p 的实时交互世界模型。第5.6节按“动作可控性—长时记忆—实时响应”三大核心挑战重构了交互式世界模型的研究版图，并引入了持续状态核的概念。第5.7节深入探讨了视频生成作为世界模型的争议，结合 Kang 等人\cite{kang2025physical}的研究及 WorldArena 等评测结果，揭示了“视觉真实感不等于功能效用”的感知-功能差距；同时，本节补充了从数据、训练目标、架构和推理四个层面提升物理一致性的技术路径，并从“维度生长”的视角阐述了视频生成向 3D/4D 世界模型过渡的必然性。第5.8节概览了视频生成世界模型与 LLM 在“导演-想象引擎-联合训练”三个层面的融合趋势。
+
+按第2章的主线，本章的核心失败模式，即“动作响应失效”与“感知-功能差距”，是生成式路线特有的模型偏差形态。前者源于动作条件的信号太弱，后者源于优化目标（像素生成）与决策目标（动作因果）的错位。这解释了为什么视觉极其逼真的 Sora 2 仍难以直接作为第4章的决策型替代。第13章将把这些指标统一到 L0-L7 评测阶梯中。
+
+视频生成世界模型与第 4章的潜在状态世界模型、第 6章的 JEPA、第 7章的 SSM、第 8章的 3D/4D 世界模型形成并列关系。这五类架构各有优劣，共同构成世界模型的核心表示与建模谱系。视频生成路线与潜在状态路线的根本分歧在于预测空间的选择，这一分歧将在第 6章的 JEPA 中从另一个角度得到深入讨论。第9章再讨论另一条分工：世界演化改由可执行程序承担，视频模型负责把程序给出的时空约束渲染成画面。
+
+\textbf{本章遗留问题与第6章任务。} 本章反复出现“重建像素成本高”“动作响应差”“长时发散”等问题。第6章将介绍一条截然不同的路线：JEPA（联合嵌入预测架构）。它抛弃了像素生成，直接在抽象表征空间进行预测；它不要求视觉逼真，只要求潜在状态对齐。第6章将回答：这种“不生成像素”的路线能否缓解感知-功能差距？它在什么情况下会失败？如何诊断和防止表征坍塌？读者应带着本章的失败模式表阅读第6章，比较两类生成/预测范式在模型偏差上的不同形态。读到第9章时，还可以对照：若规则和持久状态改由程序维护，视频模型还需要独自记住哪些后果。
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 请比较自回归视频生成和扩散视频生成在生成方式、代表模型和适用场景上的差异。
+  \item[\textbf{[基础]}] 视频生成模型的训练目标有哪些？Flow matching 与 $\epsilon$-prediction、v-prediction 有何区别？近年视频模型为何较多采用它？
+  \item[\textbf{[基础]}] 时空块编码与 ViT 中的图像块编码有何联系与区别？为什么 Sora 使用三维时空块而非二维图像块？
+  \item[\textbf{[基础]}] 视频 Token 化有哪些主要方案？因果视频 Token 化与普通时空块编码的核心区别是什么？为什么自回归视频生成需要因果 Token 化？
+  \item[\textbf{[基础]}] 动作条件化有哪三种技术路线？请分别说明其动作表示、注入方式和代表模型，并分析各自的优缺点。
+  \item[\textbf{[基础]}] 显式动作条件与潜在动作推断在数据需求上有何本质区别？Genie 1 的 LAM 如何从无标注视频中推断动作空间？
+  \item[\textbf{[基础]}] Sora 的技术报告何时已经把它称为世界模拟器？Sora 2 相对 Sora 1 的能力变化体现在哪些方面？OpenAI 未公开 Sora 2 架构细节对技术分析有何影响？
+  \item[\textbf{[基础]}] Genie 的潜在动作模型如何从无标注视频中推断动作空间？这一方法与显式动作标注相比有何优劣？
+  \item[\textbf{[基础]}] Genie 3 如何实现实时交互？其核心技术挑战是什么？与 Genie 2 相比有哪些关键改进？
+  \item[\textbf{[基础]}] 交互式世界模型的三大核心挑战是什么？请各举一个代表性工作说明其技术路线。
+  \item[\textbf{[基础]}] 什么是持续状态核？为什么它是交互式世界模型区别于被动视频生成模型的关键特征？它与第 8章 4D 场景表征在目标上有何联系与区别？
+  \item[\textbf{[基础]}] 视频生成世界模型在物理一致性上有哪些技术改进路径？请从数据、训练目标、架构和推理四个层面分析，并说明各自的局限。
+  \item[\textbf{[基础]}] 请从预测空间、表征粒度、计算成本和物理理解四个维度，比较视频生成世界模型与 RSSM 的差异。
+  \item[\textbf{[思辨]}] 你认为``视频生成等于世界建模''这一观点是否成立？请用本章的论据支持你的判断。请明确你讨论的是哪条分支、哪一级证据。
+  \item[\textbf{[思辨]}] 请说明“动作响应失效”与“感知-功能差距”分别对应第2.3节模型偏差的哪一种形态。为什么视觉逼真的模型往往动作响应失效？
+  \item[\textbf{[思辨]}] 视频生成世界模型与 LLM 的融合有哪三条路径？各举一个代表工作，并分析融合面临的核心挑战。
+  \item[\textbf{[实现]}] 请训练一个小型动作条件视频生成模型。固定初始帧，分别输入两组相反动作，计算生成视频的差异度（动作-生成互信息）。尝试移除动作条件，观察该指标如何变化，并解释这与“动作响应失效”的关系。
+  \item[\textbf{[实现]}] 在上题基础上，让模型自回归滚动 20 帧，绘制 FVD 随滚动步数的变化曲线。观察从第几帧开始出现明显的物理穿模或画面崩坏，并记录这一发散速度。
+  \item[\textbf{[思辨]}] 假设你要设计一个面向家庭服务机器人的交互式视频世界模型，你会如何选择动作条件化路线、长时记忆机制和实时推理策略？请给出你的设计思路。
+\end{problemset}
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

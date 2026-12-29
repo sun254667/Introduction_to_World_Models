@@ -1,0 +1,948 @@
+% 第2章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{世界模型的数学基础}
+\label{ch:math-foundations}
+\begin{refsection}
+
+\begin{introduction}
+  \item 快速回顾：概率论基础（随机变量、贝叶斯公式、期望）
+  \item 马尔可夫决策过程与部分可观测马尔可夫决策过程：状态不可见时如何做决策
+  \item 建模假设、失效后果与工程近似：理想理论与现实妥协
+  \item 模型偏差、误差传播与模型利用：为什么“预测得准不等于决策得好”
+  \item 潜变量模型、变分推断与证据下界：RSSM 与 Dreamer 是如何训练的
+  \item 信息论：潜在状态到底该保留什么、丢弃什么
+  \item 规划与模型预测控制：PlaNet 与 TD-MPC 如何用世界模型选动作
+  \item 因果推理：环境转移核 \(T(s'\mid s,a)\) 就是干预分布 \(P(s'\mid s, do(a))\)；有未观测混杂时，由日志拟合的 \(p_\theta(s'\mid s,a)\) 为何会偏离这一分布，以及反事实何时可识别
+  \item 强化学习与策略优化：值函数、策略梯度、Actor-Critic 与熵正则化
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{概念与建模}：写出 MDP 与 POMDP 的定义，说明信念状态为何是 POMDP 的充分统计量，列出世界模型的关键建模假设及其失效后果；
+  \item \textbf{偏差与误差}：定义模型偏差，解释一步误差如何在多步 rollout 中放大，说明模型利用的机制与诊断指标；
+  \item \textbf{推断与训练}：从对数边缘似然出发推导 ELBO，并用时序 ELBO 描述 RSSM 与 Dreamer 的训练目标；
+  \item \textbf{表征与信息}：用熵、互信息与信息瓶颈刻画潜在状态保留什么、丢弃什么；
+  \item \textbf{决策与规划}：描述 MPC 的滚动时域流程，比较 CEM、MPPI 与想象式规划；
+  \item \textbf{因果推理}：区分预测分布与干预分布，说明动作在因果意义下是干预，理解反事实可识别性的条件与限制；
+  \item \textbf{策略优化}：理解值函数与贝尔曼方程，推导策略梯度中的对数求导技巧，掌握 Actor-Critic 架构与熵正则化。
+\end{itemize}
+
+\vspace{0.5\baselineskip}
+本章介绍后续章节反复使用的数学工具。它们不是并列的知识点，而是按“建模—偏差—训练—压缩—规划—因果—决策”的顺序层层递进：
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章主线：世界模型的数学拼图}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+\begin{description}
+  \setlength{\itemsep}{2pt}
+  \item[{\color{structurecolor}\textbf{建模}}] 智能体在什么结构下与环境交互？本节讨论 \textbf{POMDP、信念状态与建模假设}
+  \item[{\color{structurecolor}\textbf{偏差}}] 学到的模型不完美会怎样？本节讨论 \textbf{误差传播与模型利用}
+  \item[{\color{structurecolor}\textbf{训练}}] 如何从观测中训练出一个潜在状态模型？本节讨论 \textbf{变分推断与 ELBO}
+  \item[{\color{structurecolor}\textbf{压缩}}] 这个潜在状态应该保留什么、丢弃什么？本节讨论 \textbf{信息论与表征学习}
+  \item[{\color{structurecolor}\textbf{规划}}] 有了模型之后如何在线搜索最优动作？本节讨论 \textbf{规划与 MPC}
+  \item[{\color{structurecolor}\textbf{因果}}] 预测动作后果时，为什么不能只靠统计相关？本节讨论 \textbf{因果推理与反事实可识别性}
+  \item[{\color{structurecolor}\textbf{决策}}] 如何在模型中直接训练一个策略网络？本节讨论 \textbf{强化学习与策略优化}
+\end{description}
+\end{tcolorbox}
+
+% ============================================================
+\section{概率论基础}
+% ============================================================
+
+世界模型的本质，是在充满不确定性的环境中进行“推断”与“预测”，而这些操作无一例外都建立在概率分布的基础之上。在进入复杂的 MDP 与变分推断之前，我们先对基础概念做一次系统的回顾。本章符号与第1章一致：\(o_t\) 为观测，\(s_t\) 为环境隐状态，\(z_t\) 为潜在状态，\(a_t\) 为动作，\(r_t\) 为奖励。
+
+\subsection{随机变量与概率分布}
+
+概率论的基础是\textbf{随机变量}（Random Variable），它是对随机试验结果的数值化描述。根据取值空间的不同，随机变量分为两类：
+\begin{itemize}
+  \item \textbf{离散随机变量}：取值为有限个或可数无限个，例如掷骰子的点数 \(\{1, 2, 3, 4, 5, 6\}\)。其概率分布用\textbf{概率质量函数}（PMF）描述，记为 \(P(X=x)\) 或简写为 \(p(x)\)。
+  \item \textbf{连续随机变量}：取值充满某个区间，例如传感器的连续读数。其概率分布用\textbf{概率密度函数}（PDF）描述，记为 \(p(x)\)。连续变量的概率需通过积分获得：\(P(a \le X \le b) = \int_a^b p(x) dx\)。
+\end{itemize}
+无论是离散还是连续，概率分布都必须满足非负性（\(p(x) \ge 0\)）和归一化（\(\sum_x p(x) = 1\) 或 \(\int p(x) dx = 1\)）。
+
+\subsection{联合分布、边缘分布与条件概率}
+
+当系统包含多个相互关联的变量（如观测 \(o\) 和隐状态 \(z\)）时，我们需要使用\textbf{联合分布} \(p(x, y)\) 来描述它们的共同行为。
+通过对联合分布求积分（或求和），可以消去不关心的变量，得到\textbf{边缘分布}：
+\begin{equation}
+  p(x) = \int p(x, y) dy.
+\end{equation}
+在观测到 \(y\) 的条件下，\(x\) 的\textbf{条件概率}定义为：
+\begin{equation}
+  p(x \mid y) = \frac{p(x, y)}{p(y)}.
+\end{equation}
+
+\subsection{贝叶斯公式与全概率公式}
+
+由条件概率的乘法公式 \(p(x,y) = p(x \mid y)p(y) = p(y \mid x)p(x)\)，我们可以推导出在人工智能中极其重要的\textbf{贝叶斯公式}：
+\begin{equation}
+  P(A \mid B) = \frac{P(B \mid A) P(A)}{P(B)}.
+\end{equation}
+其中分母 \(P(B)\) 通常可以通过\textbf{全概率公式}展开（即对 \(A\) 的所有可能取值求和或积分）：
+\begin{equation}
+  P(B) = \sum_{A'} P(B \mid A') P(A').
+\end{equation}
+在贝叶斯推断中，\(P(A)\) 称为\textbf{先验}（Prior），\(P(B \mid A)\) 称为\textbf{似然}（Likelihood），\(P(A \mid B)\) 称为\textbf{后验}（Posterior）。贝叶斯公式告诉我们在获得新观测证据 \(B\) 后，如何动态修正对隐状态 \(A\) 的信念。第 2.2 节中的\textbf{贝叶斯滤波}正是这一公式在时间序列上的递归应用。
+
+\subsection{极大似然估计与对数似然}
+
+在机器学习中，我们通常有一组观测数据 \(o_{1:N}\)，并假设它们是由某个带有参数 \(\theta\) 的概率模型生成的。我们如何找到最优的参数 \(\theta\)？统计学中最经典的方法是\textbf{极大似然估计}（Maximum Likelihood Estimation, MLE）。它的核心思想非常直观：找到一组参数，使得当前观测数据出现的概率最大。
+
+假设数据是独立同分布（i.i.d.）的，那么观测到整个数据集的联合概率（似然函数）为：
+\begin{equation}
+  L(\theta) = p_\theta(o_{1:N}) = \prod_{i=1}^N p_\theta(o_i).
+\end{equation}
+由于多个概率值相乘极易导致计算机浮点数下溢（Underflow），且连乘的导数极其复杂，我们通常对似然函数取自然对数，得到\textbf{对数似然}（Log-Likelihood）：
+\begin{equation}
+  \ell(\theta) = \log L(\theta) = \sum_{i=1}^N \log p_\theta(o_i).
+\end{equation}
+取对数有两个巨大的好处：一是将连乘转化为连加，大幅提高了数值稳定性；二是对数函数是单调递增的，最大化 \(\ell(\theta)\) 等价于最大化原始似然 \(L(\theta)\)。
+
+在简单的模型（如逻辑回归或朴素贝叶斯）中，我们可以直接令对数似然的导数为零，求得解析解。但在世界模型的潜变量模型中，我们关心的对数似然是边缘似然 \(\log p_\theta(o)\)，它需要对所有潜在的 \(z\) 进行积分 \(\log \int p_\theta(o, z) dz\)。这个积分往往不可解，导致我们无法直接计算对数似然。正是为了绕过这一困难，才引出了后续的变分推断（引入 ELBO 下界）和重要性采样。
+
+\subsection{高斯分布与混合高斯分布}
+
+在所有连续概率分布中，\textbf{高斯分布}（正态分布）是机器学习中最为基础且常用的分布。一维高斯分布 \(x \sim \mathcal{N}(\mu, \sigma^2)\) 的概率密度函数为：
+\begin{equation}
+  p(x) = \frac{1}{\sqrt{2\pi\sigma^2}} \exp\left( -\frac{(x - \mu)^2}{2\sigma^2} \right).
+\end{equation}
+对于多维随机变量 \(x \in \mathbb{R}^d\)，多元高斯分布 \(\mathcal{N}(\mu, \Sigma)\) 的密度函数为：
+\begin{equation}
+  p(x) = \frac{1}{(2\pi)^{d/2} |\Sigma|^{1/2}} \exp\left( -\frac{1}{2} (x - \mu)^\top \Sigma^{-1} (x - \mu) \right),
+\end{equation}
+其中 \(\mu\) 是均值向量，\(\Sigma\) 是协方差矩阵。
+
+\textbf{为什么世界模型偏爱高斯分布？} 除了中心极限定理的保证外，高斯分布在给定均值和方差的情况下具有\textbf{最大熵}（即它是包含最少先验假设的分布）。此外，高斯分布在线性变换下依然保持高斯性质，且其 KL 散度存在极其简洁的解析解，这使得它在变分推断和 VAE 训练中备受青睐。
+
+\textbf{混合高斯分布（GMM）}：现实世界往往是多模态的（Multimodal）。例如在赛车游戏面临岔路口时，未来的状态可能集中在“向左转”或“向右转”两个模态上，此时单一的高斯分布只能给出一个横跨两个模态的“中庸”预测，这是极其不合理的。为此，我们引入\textbf{混合高斯分布}，用多个高斯分布的加权和来建模复杂的概率密度：
+\begin{equation}
+  p(x) = \sum_{k=1}^K \pi_k \mathcal{N}(x \mid \mu_k, \Sigma_k),
+\end{equation}
+其中 \(\pi_k\) 是第 \(k\) 个高斯分量的权重（满足 \(\sum \pi_k = 1\)）。在第4章中，Ha \& Schmidhuber 的原始世界模型中的 M 模块（MDN-RNN），正是利用混合高斯分布来预测未来潜在状态的多样性的。
+
+\subsection{期望、独立性与 KL 散度}
+
+\textbf{期望}（Expectation）是对随机变量取值的加权平均。对于连续变量：
+\begin{equation}
+  \mathbb{E}[f(x)] = \int f(x) p(x) dx.
+\end{equation}
+期望具有线性性质：\(\mathbb{E}[f(X) + g(Y)] = \mathbb{E}[f(X)] + \mathbb{E}[g(Y)]\)，这一性质在推导变分下界（ELBO）时至关重要。
+
+此外，如果两个变量的联合分布等于它们边缘分布的乘积，即 \(p(x, y) = p(x)p(y)\)，则称这两个变量\textbf{相互独立}。在独立性假设下，复杂的联合分布可以分解为简单的乘积。然而，世界模型中的状态与动作、观测与潜变量通常是\textbf{不独立}的，我们需要通过条件概率去刻画它们之间的强依赖关系。
+
+在机器学习中，我们经常需要比较两个概率分布有多像。比如真实分布是 \(p\)，神经网络预测出的是 \(q\)。1951年，库尔巴克和莱布勒提出了 \textbf{KL 散度}（Kullback-Leibler Divergence），作为衡量用 \(q\) 编码 \(p\) 时额外信息量的尺度：
+\begin{equation}
+  \mathrm{KL}(p \parallel q) = \mathbb{E}_{x \sim p} \left[ \log \frac{p(x)}{q(x)} \right] = \int p(x) \log \frac{p(x)}{q(x)} dx.
+\end{equation}
+KL 散度有两个严格性质：非负性（\(\mathrm{KL} \ge 0\)）和一般不对称，即通常 \(\mathrm{KL}(p \parallel q) \neq \mathrm{KL}(q \parallel p)\)。
+
+如果 \(q(x)\) 在某处为 0 而 \(p(x)\) 不为 0，KL 会趋于无穷大（意味着用 \(q\) 去编码 \(p\) 时，对该事件的“惊讶程度”是无穷大的）。在变分推断中，可训练的目标是证据下界（ELBO）；其中的 KL 项是 \(\mathrm{KL}(q_\phi(z \mid o) \parallel p_\theta(z))\)，衡量近似后验与先验之间的差距。真实后验 \(p_\theta(z \mid o)\) 通常不可直接计算。在强化学习中（如 PPO 算法），KL 散度常作为策略约束，防止新策略偏离旧策略过远。
+
+% ============================================================
+\section{部分可观测马尔可夫决策过程}
+% ============================================================
+
+\subsection{马尔可夫决策过程}
+
+马尔可夫决策过程（Markov Decision Process, MDP）是强化学习的基本形式化框架，也是理解 POMDP 的起点。MDP 的思想最早可追溯至 20 世纪 50 年代贝尔曼（Richard Bellman）在运筹学中提出的动态规划。在解决多阶段资源分配等决策问题时，人们发现，如果系统状态依赖于无限长的历史轨迹，计算成本将急剧膨胀，陷入“维度灾难”。为了打破这一僵局，数学家引入了马尔可夫性假设，将复杂的全局历史问题转化为仅依赖当前状态的局部问题，使其可以通过递归方式高效求解。这一理论后来被引入人工智能领域，成为了强化学习算法的底层基石。
+
+\begin{definition}[马尔可夫决策过程] \label{def:mdp-ch2}
+MDP 由五元组 \((S, A, T, R, \gamma)\) 定义：
+\begin{itemize}
+  \item \(S\)：状态空间；
+  \item \(A\)：动作空间；
+  \item \(T(s' \mid s, a)\)：状态转移概率；
+  \item \(R(s, a)\)：奖励函数；
+  \item \(\gamma \in [0,1)\)：折扣因子。无限步回报是一个无穷和，\(\gamma=1\) 时这个和可能发散。有限期任务可以取 \(\gamma=1\)。
+\end{itemize}
+智能体在状态 \(s_t\) 采取动作 \(a_t\)，获得奖励 \(r_t = R(s_t, a_t)\)，并转移到 \(s_{t+1} \sim T(\cdot \mid s_t, a_t)\)。策略 \(\pi(a \mid s)\) 的目标是最大化期望折扣回报
+\begin{equation}
+  J(\pi) = \mathbb{E}_{\tau \sim p_\pi(\tau)} \left[ \sum_{t=0}^{\infty} \gamma^t r_t \right],
+\end{equation}
+其中 \(\tau = (s_0, a_0, r_0, s_1, a_1, r_1, \dots)\) 为轨迹。
+\end{definition}
+
+MDP 有两个关键假设。第一个是\textbf{马尔可夫性}：下一状态只依赖当前状态和动作，与更早的历史无关。第二个是\textbf{完全可观测}：智能体在每一步都能准确获知 \(s_t\)。在这两个假设下，最优策略可以写成 \(\pi^*(a \mid s)\)，只依赖当前状态，不需要记忆历史。这一性质把序贯决策问题化简为对当前状态的函数逼近问题。求解时，已知策略用贝尔曼期望方程评估；求最优策略则用贝尔曼最优方程。Q-learning 用采样更新动作价值，逐步逼近该方程给出的最优价值。策略梯度来自回报对策略参数的导数，见第 2.8 节。
+
+在棋盘游戏、表格型控制任务中，这两个假设近似成立。例如 GridWorld 的格子坐标完全可见；倒立摆等低维控制系统也可由传感器直接给出位置和速度。但绝大多数世界模型任务不满足第二个假设。
+
+\subsection{为什么需要 POMDP}
+
+以 Atari 游戏 Pong 为例。智能体看到的只是当前帧图像，但游戏内部还隐含了球的速度、对手的击球策略、接下来几帧的轨迹。如果智能体只看当前帧，它无法判断球是向左飞还是向右飞，因为单帧画面里两个方向的球可能出现在相同位置。再以机器人为例：摄像头和激光雷达只能提供部分视角的信息，机器人的真实位姿、关节力矩、被遮挡物体的位置，都无法从单帧观测中直接读出。
+
+这一类问题的共同特征是：真实状态 \(s_t\) 存在，但智能体只能获得一个与 \(s_t\) 相关的部分观测 \(o_t\)。此时不能再假设状态完全可观测，必须用部分可观测马尔可夫决策过程（Partially Observable Markov Decision Process, POMDP）来描述\cite{kaelbling1998planning}。
+
+\begin{definition}[部分可观测马尔可夫决策过程] \label{def:pomdp-ch2}
+POMDP 由七元组 \((S, A, \Omega, T, O, R, \gamma)\) 定义：
+\begin{itemize}
+  \item \(S\)：隐状态空间；
+  \item \(A\)：动作空间；
+  \item \(\Omega\)：观测空间；
+  \item \(T(s' \mid s, a)\)：状态转移概率；
+  \item \(O(o \mid s', a)\)：观测概率；
+  \item \(R(s, a)\)：奖励函数；
+  \item \(\gamma \in [0,1)\)：折扣因子。无限时域回报是无穷和，取 \(\gamma=1\) 时该和可能发散；有限期任务可以取 \(\gamma=1\)。
+\end{itemize}
+智能体在时刻 \(t\) 处于隐状态 \(s_t\)，采取动作 \(a_t\)，转移到 \(s_{t+1} \sim T(\cdot \mid s_t, a_t)\)，并获得观测 \(o_{t+1} \sim O(\cdot \mid s_{t+1}, a_t)\)。
+\end{definition}
+
+与 MDP 相比，POMDP 增加了两个元素：观测空间 \(\Omega\) 与观测概率 \(O\)。MDP 的转移函数 \(T\) 与奖励 \(R\) 保持不变，也就是说，环境的动力学没有变，变的是智能体的信息获取方式。在 Pong 中：
+
+\begin{itemize}
+  \item \(S\) 是游戏内部完整状态：球的位置与速度、球拍位置、隐藏的反弹计数；
+  \item \(\Omega\) 是 \(210 \times 160\) 的像素画面；
+  \item \(A\) 是 6 个离散动作；
+  \item \(O\) 是从状态到画面的渲染过程；
+  \item \(R\) 在得分时给出 \(\pm 1\)，其余时刻为 0。
+\end{itemize}
+
+在 POMDP 中，\(s_t\) 不再是策略的直接输入。如果仍按 MDP 方式学习 \(\pi(a \mid o_t)\)，策略会因观测不足而无法区分不同的隐状态，导致决策次优。要解决这一问题，必须从观测历史中重构关于 \(s_t\) 的信息。
+
+\subsection{信念状态与贝叶斯滤波}
+
+POMDP 中智能体无法直接访问 \(s_t\)，唯一能做的是维护一个关于当前隐状态的后验分布，称为\textbf{信念状态}（belief state）：
+\begin{equation}
+  b_t(s) = P(s_t = s \mid o_{1:t}, a_{0:t-1}).
+\end{equation}
+信念状态可以通过贝叶斯滤波递归更新：
+\begin{equation}
+  b_{t+1}(s') = \frac{O(o_{t+1} \mid s', a_t) \sum_{s \in S} T(s' \mid s, a_t) b_t(s)}{\sum_{s'' \in S} O(o_{t+1} \mid s'', a_t) \sum_{s \in S} T(s'' \mid s, a_t) b_t(s)}.
+  \label{eq:bayes-filter-ch2}
+\end{equation}
+公式的含义分两步：\textbf{先用动作预测状态如何演化，再用新观测校正预测}。分子中的 \(T(s' \mid s, a_t) b_t(s)\) 是预测步，把上一步的信念按动力学传播一步；乘以 \(O(o_{t+1} \mid s', a_t)\) 是校正步，用新观测对预测结果加权。分母是归一化常数，保证 \(b_{t+1}\) 仍是一个概率分布。
+
+在 Pong 中，这意味着智能体先根据上一帧球的位置和方向，预测球在这一帧应该出现在哪里，再根据实际画面中的球位置修正预测。如果实际画面与预测一致，信念就更集中；如果偏差较大，信念就更分散。多帧累积之后，即使单帧无法判断球的速度，信念也能收敛到正确的速度估计。在机器人领域，雷达跟踪和定位等任务都高度依赖这一滤波过程。
+
+\begin{theorem}[信念状态是充分统计量] \label{thm:belief-sufficient-ch2}
+在 POMDP 中，最优策略可以写成信念的函数 \(\pi^*(a \mid b_t)\)，而不需要依赖完整历史 \(o_{1:t}, a_{0:t-1}\)。因此，POMDP 可以转化为以信念空间 \(\mathcal{B}\) 为状态空间的 MDP，称为\textbf{信念 MDP}。
+\end{theorem}
+
+\begin{proof}
+由贝叶斯滤波的递归性，\(b_{t+1}\) 只依赖 \(b_t\)、\(a_t\) 和 \(o_{t+1}\)，与更早的历史无关。因此，信念的演化本身满足马尔可夫性。又因为奖励 \(R(s,a)\) 的期望可以写成信念的函数 \(\bar R(b,a) = \sum_s b(s) R(s,a)\)，整个决策问题在信念空间上构成一个 MDP。由 MDP 的最优性原理，最优策略只依赖当前信念。
+\end{proof}
+
+定理~\ref{thm:belief-sufficient-ch2} 把 POMDP 在数学上“退化”为以信念为状态的 MDP，从而可以使用 MDP 的全部求解工具。然而，精确维护 \(b_t\) 需要对整个状态空间求和或积分，在高维问题中不可行。Atari 2600 的 RAM 有 128 字节，可能的内部状态数远大于 \(10^{10}\)，机器人任务更高维，逐点维护后验分布是不现实的。
+
+世界模型的核心任务之一，就是用 RSSM 的确定性记忆和随机潜态分布来近似信念状态 \(b_t\)。第4章的 RSSM 即这一思路的经典实现：
+\begin{equation}
+  z_t \sim q_\phi(z_t \mid h_t, o_t),\qquad h_t = f_\theta(h_{t-1}, z_{t-1}, a_{t-1}).
+\end{equation}
+式中的 \(z_t\) 是当前观测下的变分后验样本，\(h_t\) 是确定性记忆。一次采样得到的 \(z_t\) 并不等于信念本身；RSSM 用后验分布和 \(h_t\) 一起压缩截至当前的历史 \((o_{1:t}, a_{0:t-1})\)，用来近似隐状态上的信念分布 \(b_t\)。DreamerV2 在 Atari 上使用的随机状态由 32 组离散变量组成，每组有 32 个类别；各组写成 one-hot 向量后拼接，得到长度为 1024 的表示。在 55 个游戏上，该模型人类归一化分数的中位数达到人类水平。后验分布保留决策所需的信息，就能近似信念。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    node distance=1.2cm and 1.6cm,
+    state/.style={circle, draw=structurecolor, thick, fill=structurecolor!10,
+                  minimum size=0.9cm, inner sep=0pt, font=\footnotesize},
+    obs/.style={circle, draw=second, thick, fill=second!15,
+                minimum size=0.8cm, inner sep=0pt, font=\footnotesize},
+    act/.style={rectangle, draw=black!60, thick, fill=black!5,
+                minimum width=0.8cm, minimum height=0.6cm, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    obsarrow/.style={->, thick, second}
+  ]
+    \node[state] (s0) {\(s_0\)};
+    \node[act, right=of s0] (a0) {\(a_0\)};
+    \node[state, right=of a0] (s1) {\(s_1\)};
+    \node[act, right=of s1] (a1) {\(a_1\)};
+    \node[state, right=of a1] (s2) {\(s_2\)};
+    \node[obs, below=of s1] (o1) {\(o_1\)};
+    \node[obs, below=of s2] (o2) {\(o_2\)};
+
+    \draw[arrow, red] (s0) to[bend left=25] node[above, font=\scriptsize, text=red] {转移} (s1);
+    \draw[arrow, red] (a0) -- (s1);
+    \draw[arrow, red] (s1) to[bend left=25] (s2);
+    \draw[arrow, red] (a1) -- (s2);
+    \draw[obsarrow, red] (s1) -- (o1);
+    \draw[obsarrow, red] (a0) to[bend right=20] (o1);
+    \draw[obsarrow, red] (s2) -- (o2);
+    \draw[obsarrow, red] (a1) to[bend right=20] (o2);
+
+    \node[font=\footnotesize, above=0.1cm of s0] {隐状态};
+    \node[font=\footnotesize, above=0.1cm of a0] {动作};
+    \node[font=\footnotesize, below=0.1cm of o1] {观测};
+  \end{tikzpicture}}
+  \caption{POMDP 的交互结构。智能体看不到 \(s_t\)，因此不能直接由隐状态选择动作。\(s_t\) 与 \(a_t\) 共同进入 \(s_{t+1}\)，\(o_{t+1}\) 由 \(s_{t+1}\) 和 \(a_t\) 产生。图中的观测从 \(o_1\) 开始。信念 \(b_t\) 是历史 \((o_{1:t}, a_{0:t-1})\) 的充分统计量。}
+  \label{fig:pomdp-ch2}
+\end{figure}
+
+\subsection{建模假设、失效后果与工程近似}
+
+POMDP 与 ELBO 的推导都建立在若干假设之上。这些假设在工程中往往不能完全满足，理解“假设失效时会发生什么”比记住假设本身更重要。表~\ref{tab:assumptions-ch2} 列出六条关键假设及其失效后果。
+
+\begin{table}[htbp]
+  \caption{世界模型的关键建模假设与失效后果}
+  \label{tab:assumptions-ch2}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.24\textwidth}p{0.30\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{假设} & \textbf{含义} & \textbf{失效后果} & \textbf{相关章节} \\
+  \midrule
+  马尔可夫性 & 下一状态只依赖当前状态与动作 & 需引入历史/记忆；潜态可能不足 & 第4、7章 \\
+  平稳环境 & 动力学 \(T\) 不随时间变化 & 部署后分布偏移，需在线适应 & 第10、13章 \\
+  潜态完备 & \(z_t\) 足以预测未来与决策 & 潜态丢信息，规划次优 & 第4、6章 \\
+  动作可干预 & 动作是干预而非观测 & 存在混杂时预测偏差 & 第2.7节、第11章 \\
+  无未观测混杂 & 所有共同原因已被观测 & 学到的相关不等于因果 & 第2.7节、第11章 \\
+  奖励可观测 & 奖励函数已知或可学 & 奖励稀疏/缺失时需内在动机 & 第4、10章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+除假设外，还需区分“理想理论”与“工程近似”。表~\ref{tab:ideal-vs-engineering-ch2} 给出四组典型对照。读者在后续章节遇到具体架构时，应能判断它近似了哪一个理想量、近似误差来自哪里。
+
+\begin{table}[htbp]
+  \caption{世界模型中的理想理论与工程近似}
+  \label{tab:ideal-vs-engineering-ch2}
+  \centering
+  \small
+  \begin{tabular}{p{0.18\textwidth}p{0.28\textwidth}p{0.28\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{理想量} & \textbf{理想理论} & \textbf{工程近似} & \textbf{近似误差来源} \\
+  \midrule
+  信念更新 & 精确贝叶斯滤波 & RSSM 变分后验 \(q_\phi(z_t\mid h_t,o_t)\) & 变分族限制、潜态容量 \\
+  规划 & 精确 MPC / 动态规划 & CEM、MPPI、想象式 Actor-Critic & 采样方差、模型偏差 \\
+  因果 & \(do\) 算子下的干预分布 & 从观测数据拟合 \(p(s'\mid s,a)\) & 未观测混杂、动作非随机 \\
+  时间 & 连续时间动力学 & 离散时间步、SSM 离散化 & 离散步长、数值误差 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+“理想 vs 工程”不是贬义。工程近似是世界模型可训练、可扩展的前提；关键是\textbf{知道近似在哪里、误差如何传播}。这正是下一节“模型偏差、误差传播与模型利用”要形式化的内容。
+\end{remark}
+
+
+% ============================================================
+\section{模型偏差、误差传播与模型利用}
+% ============================================================
+
+第2.2节建立了 POMDP 与信念状态，并列出建模假设。但世界模型不是真实环境：它学到的动力学 \(\hat T\) 与真实动力学 \(T\) 总有偏差。本节把“模型偏差”形式化，解释一步误差如何在多步 rollout 中放大，以及策略为什么会“利用”模型误差。这是全书第二主线：\textbf{世界模型的价值与风险同源，它用模型替代真实交互，因此必须同时评估预测精度与决策效用}。
+
+\subsection{模型偏差的定义}
+
+\begin{definition}[模型偏差] \label{def:model-bias-ch2}
+设真实动力学为 \(T(s'\mid s,a)\)，学习到的世界模型为 \(\hat T_\theta(s'\mid s,a)\)。模型偏差定义为二者在状态-动作分布 \(d(s,a)\) 下的差异：
+\begin{equation}
+  \varepsilon_{\mathrm{bias}} = \mathbb{E}_{(s,a)\sim d} \left[ D\left( T(\cdot\mid s,a) \,\middle\|\, \hat T_\theta(\cdot\mid s,a) \right) \right],
+  \label{eq:model-bias-ch2}
+\end{equation}
+其中 \(D\) 可取 KL 散度、总变差距离或 Wasserstein 距离。偏差有三个来源：\textbf{近似误差}（模型容量不足）、\textbf{估计误差}（数据有限）、\textbf{分布偏移}（部署分布不同于训练分布）。
+\end{definition}
+
+模型偏差不是“训练没收敛”的同义词。即使训练损失很小，偏差仍可能很大：训练分布 \(d_{\mathrm{train}}\) 与部署分布 \(d_{\mathrm{deploy}}\) 不同，模型在训练分布上拟合得很好，在部署分布上却可能完全错误。这就是第13章“分布外崩坏”的数学根源。这里的 \(d(s,a)\) 只表示数据采集分布，与下一小节的误差增长率 \(\rho(H)\) 不是同一个量。
+
+\subsection{一步误差与多步 rollout 误差}
+
+开环 rollout 走到第 \(H\) 步时，误差由初始误差和此前各步的模型误差一起累积。设初始状态误差为 \(\epsilon_0=\|s_0-\hat s_0\|\)，并设模型在 rollout 经过的状态上，一步状态误差不超过 \(\delta\)。上一小节的 \(\varepsilon_{\mathrm{bias}}\) 度量两个转移分布的差异，单位与状态距离不同，因此这里的上界使用与 \(\|s_H-\hat s_H\|\) 同单位的 \(\delta\)。若真实转移对状态的 Lipschitz 常数为 \(L\)，则 \(H\) 步误差满足如下启发式上界：
+\begin{equation}
+  \mathbb{E}\left[ \| s_H - \hat s_H \| \right] \lesssim L^H\epsilon_0 + \frac{L^H - 1}{L - 1} \, \delta, \qquad L\neq 1;
+  \label{eq:rollout-error-bound-ch2}
+\end{equation}
+当 \(L=1\) 时，上界为 \(\epsilon_0+H\delta\)。若 rollout 从真实状态出发，则 \(\epsilon_0=0\)。\(L>1\) 时，上界随 \(H\) 指数增长；\(L=1\) 时，上界随 \(H\) 线性增长；\(L<1\) 时，模型误差的累积不超过 \(\delta/(1-L)\)，初始误差按 \(L^H\) 衰减。这一上界说明误差可能随 rollout 变长而放大，严格的界取决于具体的动力学假设。它描述的是“误差滚雪球”，也是第4章 Dreamer 使用短想象时域、第13章讨论长时程一致性的依据。
+
+\begin{definition}[多步误差增长率] \label{def:rollout-error-growth-ch2}
+给定预测时域 \(H\)，定义多步误差增长率为
+\begin{equation}
+  \rho(H) = \frac{\mathcal{E}(2H)}{\mathcal{E}(H)}, \qquad
+  \mathcal{E}(H) = \mathbb{E}\left[ \| s_H - \hat s_H \|^2 \right].
+  \label{eq:rollout-growth-ch2}
+\end{equation}
+\(\rho\to 1\) 表示误差饱和；\(\rho\to 2\) 表示平方误差线性增长；\(\rho\to 4\) 表示范数线性增长；\(\rho\) 随 \(H\) 继续变大表示指数发散。\(\rho(H)\) 只表示多步误差增长率，与上一小节的数据采集分布 \(d(s,a)\) 不是同一个量。这一指标在第4章、第13章反复使用。
+\end{definition}
+
+\subsection{模型利用：策略为什么会利用模型误差}
+
+模型偏差本身不可怕，可怕的是策略会主动寻找并利用偏差。设策略 \(\pi\) 在真实环境中回报为 \(J_T(\pi)\)，在世界模型中回报为 \(J_{\hat T}(\pi)\)。策略优化的是 \(J_{\hat T}\)，但部署时执行的是 \(J_T\)。定义\textbf{模型利用差距}为
+\begin{equation}
+  \Delta_{\mathrm{exploit}} = J_{\hat T}(\pi^*) - J_T(\pi^*),
+  \label{eq:model-exploitation-ch2}
+\end{equation}
+其中 \(\pi^* = \arg\max_\pi J_{\hat T}(\pi)\)。该差距可以为正，也可以为负。正值表示模型高估回报，策略会在真实环境中崩溃。负值表示模型低估回报，策略在真实环境中的回报高于模型里的回报。工程上再看 \(|\Delta_{\mathrm{exploit}}|\)，以及想象成功率与真实成功率的落差。Janner 等人在 MBPO 中系统讨论了这一问题，并提出从真实环境缓冲区中采样状态，再从该状态做短模型 rollout，而不是从初始状态开始长 rollout。论文附录里，HalfCheetah、InvertedPendulum 和 Walker2d 的模型步长固定为 1；Ant 与 Humanoid 从 1 逐渐增加到 25，Hopper 从 1 逐渐增加到 15。全程固定为 1 步，也能保留大部分收益。这样可以在获得模型样本效率的同时，限制复合误差与模型利用。Dreamer 系列则通过限制想象时域与真实数据校正来控制利用。KL 平衡由 DreamerV2 引入，取 \(\alpha=0.8\)，用于稳定世界模型训练\cite{hafner2021mastering}。
+
+\begin{definition}[模型利用差距] \label{def:model-exploitation-ch2}
+模型利用差距定义为策略在世界模型中的回报与真实环境中回报之差，见式~\eqref{eq:model-exploitation-ch2}。工程上常用“想象成功率减去真实成功率”作为其代理指标。该差距的绝对值越大，说明模型偏差越容易被策略利用。
+\end{definition}
+
+\subsection{诊断指标与缓解策略}
+
+表~\ref{tab:model-bias-diagnostics-ch2} 汇总模型偏差与模型利用的诊断指标与缓解策略。这些指标在第4、10、11、13章会反复出现。
+
+\begin{table}[htbp]
+  \caption{模型偏差与模型利用的诊断指标与缓解策略}
+  \label{tab:model-bias-diagnostics-ch2}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.26\textwidth}p{0.28\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{问题} & \textbf{诊断指标} & \textbf{缓解策略} & \textbf{代表章节} \\
+  \midrule
+  一步偏差 & 单步预测误差、KL 散度 & 增加容量、数据、正则 & 第4、5章 \\
+  多步发散 & 误差增长率 \(\rho(H)\) & 短时域、MPC 重规划、真实锚点 & 第4、7章 \\
+  模型利用 & 想象/真实成功率落差 & 集成不确定性、短模型 rollout、奖励校正 & 第4、10章 \\
+  分布外崩坏 & OOD 测试误差、置信度骤降 & 域随机化、在线适应、测试时训练 & 第10、13章 \\
+  因果混淆 & 反事实测试失败 & 因果世界模型、干预数据 & 第2.7节、第11章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{note}
+模型偏差是全书第二主线。第4章将讨论 Dreamer 中的模型利用与 KL 平衡；第5章讨论视频生成的物理边界；第6章讨论 JEPA 的“潜在距离不等于决策效用”；第10章讨论 WAM 的动作-状态一致性；第11章讨论闭环误差累积；第13章将长时误差累积列为四项核心挑战之一，其直接原因是模型偏差。读者在后续章节遇到任何“SOTA”声明时，都应先问：它在哪个指标上诊断了模型偏差？
+\end{note}
+
+
+% ============================================================
+\section{变分推断与证据下界}
+% ============================================================
+
+\subsection{潜变量模型与贝叶斯推断}
+
+在生成模型与表征学习中，我们总是希望从高维的原始观测 \(o\)（如一张包含百万像素的图片）中，提取出低维、紧凑的潜在特征 \(z\)。潜变量模型（latent variable model）正是描述这一过程的数学框架，它假设数据是由不可见的隐藏变量生成的。这一思想最早在因子分析等统计方法中萌芽，后来随着深度学习的兴起，演变为变分自编码器（VAE）等强大的生成模型，并成为世界模型理解环境本质的核心工具\cite{kingma2014auto}。
+
+潜变量模型假设观测 \(o\) 由一个不可见的潜在变量 \(z\) 生成，二者的联合分布为
+\begin{equation}
+  p_\theta(o, z) = p_\theta(o \mid z) \, p_\theta(z),
+\end{equation}
+其中 \(p_\theta(z)\) 是先验，\(p_\theta(o \mid z)\) 是似然（也叫解码器），\(\theta\) 是生成模型参数。对世界模型而言，\(z\) 是潜在状态序列 \(z_{1:T}\)，\(o\) 是观测序列 \(o_{1:T}\)，\(h_t = f_\theta(h_{t-1}, z_{t-1}, a_{t-1})\) 是确定性记忆，\(p_\theta(o_t \mid h_t, z_t)\) 是解码器，\(p_\theta(z_t \mid h_t)\) 是动力学先验。
+
+在潜变量模型中，我们关心的是\textbf{后验分布} \(p_\theta(z \mid o)\)，即在观测到 \(o\) 之后 \(z\) 应该是什么。后验可以通过贝叶斯公式计算：
+\begin{equation}
+  p_\theta(z \mid o) = \frac{p_\theta(o, z)}{p_\theta(o)},
+  \qquad
+  p_\theta(o) = \int p_\theta(o, z) \, dz.
+\end{equation}
+分母 \(p_\theta(o)\) 称为\textbf{边缘似然}或证据（evidence），需要对所有可能的 \(z\) 积分。DreamerV2 的随机状态由 32 个分类变量组成，每个变量有 32 类，全部组合约有 \(32^{32}\approx 10^{48}\) 种。精确后验的分母要把这 \(10^{48}\) 种组合的联合概率都加起来，这个和无法直接算完。这就是潜变量模型的核心困难：我们要的是后验 \(p_\theta(z\mid o)\)。分子 \(p_\theta(o,z)\) 可以写出，分母 \(p_\theta(o)\) 却要对所有潜在状态求和，这个分母算不出来，后验也就无法直接得到。
+
+\subsection{为什么需要变分推断}
+
+面对不可解的后验，有两条路。第一条是用马尔可夫链蒙特卡洛（MCMC）采样，通过反复采样逼近后验。MCMC 理论上可以逼近任意分布，但需要迭代很多步才能收敛，不适合需要频繁在线更新的世界模型。第二条是\textbf{变分推断}（variational inference）：用一个简单的分布 \(q_\phi(z \mid o)\) 去近似真实后验 \(p_\theta(z \mid o)\)，并通过优化让二者尽量接近。
+
+变分推断需要解决三个问题：
+
+\begin{enumerate}
+  \item 用什么分布族作为 \(q_\phi\)？在世界模型中通常选对角高斯或类别分布，便于采样和求梯度；
+  \item 如何衡量 \(q_\phi\) 与 \(p_\theta(z \mid o)\) 的接近程度？用 KL 散度；
+  \item 如何优化 \(\phi\) 使 KL 散度最小？这一步需要绕开不可解的 \(p_\theta(o)\)。
+\end{enumerate}
+
+第三点是关键。我们无法直接计算 \(\mathrm{KL}(q_\phi(z \mid o) \parallel p_\theta(z \mid o))\)，因为其中含有 \(p_\theta(z \mid o)\)。变分推断的巧妙之处在于：通过恒等变换，把这个 KL 散度转化为一个可优化的下界，即证据下界（ELBO）。
+
+\subsection{ELBO 的推导}
+
+从对数边缘似然出发，引入 \(q_\phi(z \mid o)\) 并插入积分：
+\begin{equation}
+  \log p_\theta(o) = \log \int q_\phi(z \mid o) \frac{p_\theta(o, z)}{q_\phi(z \mid o)} \, dz.
+\end{equation}
+（为简洁起见省略下标，下文所有 \(o\)、\(z\) 均表示序列。）由 Jensen 不等式（\(\log\) 是凹函数）：
+\begin{equation}
+  \log p_\theta(o) \ge \mathbb{E}_{q_\phi(z \mid o)} \left[ \log \frac{p_\theta(o, z)}{q_\phi(z \mid o)} \right]
+  = \mathbb{E}_{q_\phi} \left[ \log p_\theta(o \mid z) \right]
+  - \mathrm{KL}\left( q_\phi(z \mid o) \parallel p_\theta(z) \right).
+  \label{eq:elbo-ch2}
+\end{equation}
+右端即证据下界（ELBO），记为 \(\mathcal{L}_{\text{ELBO}}(\theta, \phi; o)\)\cite{kingma2014auto}。它由两项组成：
+
+\begin{itemize}
+  \item \textbf{重建项} \(\mathbb{E}_{q_\phi}[\log p_\theta(o \mid z)]\)：给定潜在状态 \(z\) 时，观测 \(o\) 应该能被解释。在 Pong 中，这要求从 \(z_t\) 能重建出当前帧的球和球拍位置；
+  \item \textbf{正则项} \(\mathrm{KL}(q_\phi(z \mid o) \parallel p_\theta(z))\)：近似后验不应偏离先验太远。这意味着 \(z_t\) 不能过分依赖当前帧的每个像素，否则模型无法在没有观测时预测未来。
+\end{itemize}
+
+\begin{theorem}[ELBO 与 KL 的关系] \label{thm:elbo-kl-ch2}
+对数边缘似然可以分解为
+\begin{equation}
+  \log p_\theta(o) = \mathcal{L}_{\text{ELBO}}(\theta, \phi; o) + \mathrm{KL}\left( q_\phi(z \mid o) \parallel p_\theta(z \mid o) \right).
+\end{equation}
+由于 KL 散度非负，\(\mathcal{L}_{\text{ELBO}}(\theta, \phi; o) \le \log p_\theta(o)\)，且当 \(q_\phi(z \mid o) = p_\theta(z \mid o)\) 时取等号。
+\end{theorem}
+
+\begin{proof}
+由 KL 散度定义：
+\begin{align}
+  \mathrm{KL}\left( q_\phi(z \mid o) \parallel p_\theta(z \mid o) \right)
+  &= \mathbb{E}_{q_\phi} \left[ \log \frac{q_\phi(z \mid o)}{p_\theta(z \mid o)} \right] \\
+  &= \mathbb{E}_{q_\phi} \left[ \log \frac{q_\phi(z \mid o) \, p_\theta(o)}{p_\theta(o, z)} \right] \\
+  &= \log p_\theta(o) - \mathbb{E}_{q_\phi} \left[ \log \frac{p_\theta(o, z)}{q_\phi(z \mid o)} \right] \\
+  &= \log p_\theta(o) - \mathcal{L}_{\text{ELBO}}(\theta, \phi; o).
+\end{align}
+移项即得。
+\end{proof}
+
+定理~\ref{thm:elbo-kl-ch2} 说明：在生成参数 \(\theta\) 固定时，对 \(\phi\) 最大化 ELBO 等价于最小化 \(\mathrm{KL}(q_\phi(z\mid o)\,\|\,p_\theta(z\mid o))\)。联合训练还会提高 \(\log p_\theta(o)\) 本身。由于真实后验不可解，ELBO 提供了一个可优化的替代目标。
+
+\subsection{世界模型中的时序 ELBO}
+
+对序列建模时，ELBO 还需要利用 POMDP 的马尔可夫结构做因式分解。第4章的 RSSM 把确定性记忆写成 \(h_t = f_\theta(h_{t-1}, z_{t-1}, a_{t-1})\)，动作 \(a_{t-1}\) 通过 \(h_t\) 进入后续分解。确定性记忆属于生成模型，参数记为 \(\theta\)；滤波后验属于推断模型，参数记为 \(\phi\)。先验按时间分解为 \(p_\theta(z_t \mid h_t)\)，似然按时间分解为 \(p_\theta(o_t \mid h_t, z_t)\)，近似后验按时间分解为 \(q_\phi(z_t \mid h_t, o_t)\)，得到时序 ELBO：
+\begin{equation}
+  \mathcal{L}_{\text{ELBO}}(\theta, \phi) = \sum_{t=1}^{T} \mathbb{E}_{q_\phi(z_{1:t})}\left[
+    \log p_\theta(o_t \mid h_t, z_t)
+    - \mathrm{KL}\left( q_\phi(z_t \mid h_t, o_t) \parallel p_\theta(z_t \mid h_t) \right)
+  \right].
+  \label{eq:wm-elbo-ch2}
+\end{equation}
+第4章的 RSSM 正是这一目标的具体实现：GRU 更新确定性状态 \(h_t\)；先验 \(p_\theta(z_t \mid h_t)\) 由 MLP 给出；后验 \(q_\phi(z_t \mid h_t, o_t)\) 由编码器加表示 MLP 给出。以 DreamerV2 的 Atari 训练为例：在每个 batch 中，从回放缓冲区采样 50 步的序列，编码器把 \(64\times 64\) 灰度帧映成特征向量，RSSM 再输出 32 组分类分布。世界模型损失是该时序 ELBO 的批版本，并加上奖励与折扣的对数似然。价值与策略在想象轨迹上单独训练。
+
+式~\eqref{eq:wm-elbo-ch2} 是第4章 RSSM 的训练目标。第5章的视频生成模型直接生成未来观测，训练目标是下一 Token 预测、去噪或流匹配。第6章的 JEPA 预测抽象表征。这两条路线都不再优化式~\eqref{eq:wm-elbo-ch2} 这条由重建项和 KL 项组成的下界。
+
+\begin{note}
+在实现中，ELBO 的 KL 项通常需要做 KL 平衡或 \(\beta\) 加权，否则容易导致后验坍塌（posterior collapse）。DreamerV2 使用 KL 平衡，取 \(\alpha = 0.8\)，使 prior 追 posterior 的权重更大、posterior 迁就 prior 的权重更小；\(\beta\)-VAE 使用 \(\beta\) 加权，具体见第4章。后验坍塌是模型偏差的一种特殊形式：模型忽略了观测，导致潜态不包含足够信息。
+\end{note}
+
+% ============================================================
+\section{信息论基础}
+% ============================================================
+
+\subsection{为什么世界模型需要信息论}
+
+香农（Claude Shannon）在 1948 年创立的信息论，原本是为了解决通信工程中的信号压缩与传输问题。但在现代机器学习中，它却成了指导神经网络表征学习的核心数学工具。2.4 节给出的 ELBO 是训练世界模型的目标函数，但它并不能单独回答一个关键问题：潜在状态 \(z_t\) 到底应该保留什么信息？ELBO 只要求“\(z_t\) 能重建观测”且“接近先验”，但这两条不能保证 \(z_t\) 对决策有用。具体而言，设计世界模型时会遇到三个用重建误差无法回答的问题：
+
+\begin{itemize}
+  \item 潜在状态 \(z_t\) 是否保留了足够的信息来预测未来？例如在 Pong 中，如果 \(z_t\) 只编码了球的位置而没有编码速度，模型就无法预测下一帧；
+  \item \(z_t\) 是否对动作敏感？若左转与右转得到几乎相同的 \(z_{t+1}\)，该动力学对决策无用；
+  \item \(z_t\) 是否包含了太多观测噪声？如果它把每个像素都编码进去，就失去了压缩的意义，也会导致长时预测误差累积。这一点在视频世界模型中尤其明显：直接预测像素的模型在几十帧后往往画面模糊或漂移。
+\end{itemize}
+
+这三个问题都需要信息论工具来量化：压缩程度看 \(I(X;Z)\) 或条件熵，预测保留看 \(I(Z;Y)\)，压缩与预测的权衡用信息瓶颈。
+
+\subsection{熵、条件熵与互信息}
+
+\begin{definition}[熵]
+随机变量 \(X\) 的熵为
+\begin{equation}
+  H(X) = -\sum_{x} p(x) \log p(x).
+\end{equation}
+熵衡量 \(X\) 的不确定性。\(H(X)\) 越大，\(X\) 越难预测。
+\end{definition}
+
+\begin{definition}[条件熵]
+在给定 \(Y\) 的条件下，\(X\) 的条件熵为
+\begin{equation}
+  H(X \mid Y) = -\sum_{x,y} p(x,y) \log p(x \mid y).
+\end{equation}
+\(H(X \mid Y)\) 衡量知道 \(Y\) 之后 \(X\) 还剩多少不确定性。
+\end{definition}
+
+\begin{definition}[互信息]
+\(X\) 与 \(Y\) 之间的互信息为
+\begin{equation}
+  I(X; Y) = H(X) - H(X \mid Y) = \sum_{x,y} p(x,y) \log \frac{p(x,y)}{p(x)p(y)}.
+\end{equation}
+\(I(X;Y)\) 衡量 \(X\) 与 \(Y\) 共享的信息量。\(I(X;Y) = 0\) 当且仅当 \(X\) 与 \(Y\) 独立。
+\end{definition}
+
+\begin{definition}[KL 散度]
+两个分布 \(p\) 与 \(q\) 之间的 KL 散度为
+\begin{equation}
+  \mathrm{KL}(p \parallel q) = \sum_{x} p(x) \log \frac{p(x)}{q(x)}.
+\end{equation}
+KL 散度非负，当且仅当 \(p=q\) 时为零。它衡量用 \(q\) 近似 \(p\) 时损失的信息量。
+\end{definition}
+
+KL 散度与互信息的关系是
+\begin{equation}
+  I(X;Y) = \mathrm{KL}\left( p(x,y) \parallel p(x) p(y) \right),
+\end{equation}
+即互信息是联合分布与独立分布之间的 KL 散度。这一等式说明：互信息衡量的是两个变量有多“不独立”。
+
+在潜在状态 \(z_t\) 的分析中，三个互信息量尤其重要：
+
+\begin{itemize}
+  \item \(I(z_t; o_t)\) 衡量 \(z_t\) 保留了多少当前观测信息。在 DreamerV2 中，这一项对应潜变量与当前帧的相关性；
+  \item \(I(z_t; a_{t-1})\) 衡量潜在状态和上一动作在数据中是否一起变化。采集策略本身就会让动作和状态相关。动力学是否响应动作，要在给定 \(z_{t-1}\) 之后看条件互信息 \(I(z_t; a_{t-1}\mid z_{t-1})\)；
+  \item \(I(z_t; z_{t+1}\mid a_t)\) 衡量在给定动作后，状态转移中保留了多少可用于长时预测的信息。若不写动作条件，\(I(z_t; z_{t+1})\) 只是忽略动作的粗指标。这一项直接关联到想象轨迹的长度上限。
+\end{itemize}
+
+\subsection{信息瓶颈与表示学习}
+
+信息瓶颈（Information Bottleneck）原则给出一个明确的表示学习目标：学习一个表征 \(Z\)，在压缩输入 \(X\) 的同时尽量保留关于目标 \(Y\) 的信息\cite{tishby2000information}：
+\begin{equation}
+  \min_{p(z \mid x)} \ I(X; Z) - \beta I(Z; Y),
+  \label{eq:ib-ch2}
+\end{equation}
+其中 \(\beta > 0\) 为权衡参数。第一项鼓励压缩，第二项鼓励预测。\(\beta\) 越大，优化越偏向保住关于 \(Y\) 的信息，越不把与预测有关的内容压掉。
+
+对世界模型而言，\(X\) 是观测历史，\(Y\) 是预测目标（未来观测、奖励或价值），\(Z\) 是潜在状态。式~\eqref{eq:ib-ch2} 说明：一个好的潜在状态应该丢弃与预测目标无关的细节（例如 Pong 的记分板、背景颜色），而保留与动作和未来相关的因素（球的位置、速度、反弹角）。
+
+这一原则在不同架构中有不同的实现方式。第5章的视频世界模型通过压缩到低维 latent 再解码来控制 \(I(X;Z)\)；第6章 JEPA 通过预测抽象表征而非像素，把 \(I(Z;Y)\) 的优化放在表示空间；第4章对象中心表示通过把场景分解为对象槽位，显式限制 \(I(X;Z)\) 的容量。\(\beta\)-VAE 的 \(\beta\) 是 KL 惩罚的权重，大于 1 时后验更贴近先验，压缩更强。这与信息瓶颈里越大越偏向预测的 \(\beta\) 方向相反。
+
+\begin{table}[htbp]
+  \caption{信息论量在世界模型中的含义}
+  \label{tab:info-wm-ch2}
+  \centering
+  \small
+  \begin{tabular}{p{0.20\textwidth}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.40\textwidth}}
+  \toprule
+  \textbf{信息论量} & \textbf{数学定义} & \textbf{在世界模型中的含义} \\
+  \midrule
+  \(H(z_t)\) & \(-\sum p(z)\log p(z)\) & 潜在状态的不确定性 \\
+  \(H(z_t \mid o_t)\) & \(-\sum p(z,o)\log p(z \mid o)\) & 给定观测后状态仍有的不确定性 \\
+  \(I(z_t; o_t)\) & \(H(z_t)-H(z_t \mid o_t)\) & 状态保留了多少当前观测信息 \\
+  \(I(z_t; a_{t-1})\) & \(H(z_t)-H(z_t \mid a_{t-1})\) & 与上一动作的相关程度\newline 是否响应动作，看给定 \(z_{t-1}\) 后的条件互信息 \\
+  \(I(z_t; z_{t+1}\mid a_t)\) & \(H(z_{t+1}\mid a_t)-H(z_{t+1} \mid z_t,a_t)\) & 给定动作后的状态转移可预测性 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+% ============================================================
+\section{规划与模型预测控制}
+% ============================================================
+
+\subsection{规划的两条路线}
+
+有了世界模型，如何利用它做决策？这一问题在控制理论和强化学习中都经历了漫长的发展。前几节讨论的是如何学习世界模型，但学习本身不是目的，最终目的是用世界模型做决策。在时刻 \(t\) 已知当前潜在状态 \(z_t\)，如何选择动作 \(a_t\)？文献中有两条主流路线。
+
+第一条是\textbf{策略学习}。从 \(z_t\) 学一个参数化策略 \(\pi_\omega(a \mid z_t)\)，通过强化学习目标直接优化 \(\omega\)。Dreamer 走的是这条路：它在世界模型生成的想象轨迹上训练 Actor-Critic，得到策略后部署时只调用策略网络，不需要在线搜索。这类似于人类在反复练习后形成的“肌肉记忆”。关于策略梯度和 Actor-Critic 算法的详细数学推导，我们将在 2.8 节进行系统回顾。
+
+第二条是\textbf{在线规划}。不学策略，而是每一步都用世界模型在想象中评估不同动作序列，直接选最优的。PlaNet 走的是这条路：它在潜在空间中使用采样规划。这类似于人类面对全新复杂路况时，在脑海中反复推演“如果打方向盘会怎样”的“审慎思考”。
+
+两条路线各有取舍：
+
+\begin{itemize}
+  \item 策略学习：训练贵，部署便宜，能应对高维动作空间；但策略依赖训练分布，新环境中可能失效；
+  \item 在线规划：训练便宜，部署贵，每步都要搜索；但对模型变化更鲁棒，能应对新目标。
+\end{itemize}
+
+本节介绍在线规划的基本框架，即模型预测控制（MPC），以及它的两种具体实现：PlaNet 用 CEM，TD-MPC 结合值函数。
+
+\subsection{模型预测控制}
+
+MPC 的核心思想是滚动时域优化。在每个时刻 \(t\)，求解有限时域 \(H\) 内的最优动作序列
+\begin{equation}
+  a_{t:t+H-1}^* = \arg\max_{a_{t:t+H-1}} \ \mathbb{E} \left[ \sum_{k=0}^{H-1} \gamma^k r_{t+k} \right],
+  \label{eq:mpc-ch2}
+\end{equation}
+只执行第一个动作 \(a_t^*\)，在下一时刻用新观测重新优化。这一“滚动时域”策略使 MPC 能应对模型误差和扰动：即使当前预测不准，下一时刻看到新观测后可以立刻修正。
+
+这一做法和下棋的“推演几步、只落一子”类似：推演太长会因模型误差积累而失去意义，推演太短则无法考虑长期后果。时域 \(H\) 的选取需要权衡。第2.3节的误差传播上界~\eqref{eq:rollout-error-bound-ch2} 给出了这一权衡的启发式依据：\(H\) 越大，模型偏差被放大得越厉害。
+
+PlaNet 在 DeepMind Control Suite 的图像连续控制任务上使用 CEM：规划时域 \(H=12\)，迭代 10 轮，每轮 1000 条候选，保留最优 100 条，最大化预测奖励之和，而不是追踪潜变量终点\cite{hafner2019planet}。这一工作的核心贡献不在于规划算法本身，而在于证明了可以在一个紧凑的潜在空间中完成规划，而不必在像素空间。
+
+\subsection{采样规划：CEM 与 MPPI}
+
+式~\eqref{eq:mpc-ch2} 在连续动作空间中通常非凸。学成的世界模型一般是可微神经网络，第4章的 Dreamer 正是沿想象轨迹回传梯度。把长时域回报对整段动作序列求导时，梯度容易不稳定，优化也容易停在局部最优。因此实践中常用采样方法：
+
+\begin{itemize}
+  \item \textbf{交叉熵方法（CEM）}：从参数化分布（通常是高斯）中采样动作序列，按回报排序后取精英样本更新分布，迭代若干轮。PlaNet 使用此方法；
+  \item \textbf{模型预测路径积分（MPPI）}：从高斯采样动作序列，权重 \(w^{(i)}\propto\exp(R(\tau^{(i)})/\kappa)\)，用加权平均更新均值，\(\kappa\) 为温度；
+  \item \textbf{随机射击法}：直接采样并评估，实现最简单，但方差较大。
+\end{itemize}
+
+TD-MPC 将时序差分学习与 MPC 结合，用学到的值函数替代长时域采样\cite{hansen2022tdmpc}；TD-MPC2 进一步扩展到连续控制与多任务。Dreamer 则用可微分的 Actor-Critic 在想象轨迹上训练策略，不再需要在线规划。三者的区别可以概括为：
+
+\begin{itemize}
+  \item PlaNet：无策略，全靠在线规划；
+  \item TD-MPC：策略与规划结合，用值函数缩短规划时域；
+  \item Dreamer：无在线规划，全靠想象轨迹上的策略学习。
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    node distance=0.8cm and 1.2cm,
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.0cm, minimum height=0.9cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    label/.style={font=\footnotesize, align=center, text=black!70}
+  ]
+    \node[box] (state) {当前潜在状态\\\(z_t\)};
+    \node[box, right=of state] (model) {世界模型\\\(p_\theta(z_{t+1}\mid z_t,a_t)\)};
+    \node[box, right=of model] (planner) {MPC/CEM\\优化动作序列};
+    \node[box, right=of planner] (action) {执行 \(a_t^*\)};
+    \draw[arrow] (state) -- (model);
+    \draw[arrow] (model) -- (planner);
+    \draw[arrow] (planner) -- (action);
+    \draw[arrow] (action) |- ++(0,-1.2) -| (state);
+    \node[label, below=0.1cm of model] {滚动预测};
+    \node[label, below=0.1cm of planner] {有限时域};
+    \node[label, below=0.1cm of action] {只执行第一步\\丢弃剩余规划};
+  \end{tikzpicture}}
+  \caption{世界模型与 MPC 的结合。规划器在有限时域 \(H\) 内优化动作序列，但只执行第一个动作 \(a_t^*\)，在下一时刻用新观测重新规划。}
+  \label{fig:mpc-ch2}
+\end{figure}
+
+% ============================================================
+\section{因果推理基础}
+% ============================================================
+
+\subsection{预测分布与干预分布的区别}
+
+传统的统计学主要关注变量之间的“相关性”，但人工智能体需要关注“因果性”。20 世纪末，朱迪亚·珀尔（Judea Pearl）等人建立了结构因果模型（SCM）和 do-calculus，才从数学上严谨地区分了“观测”与“干预”\cite{pearl2009causality}。世界模型学习的是形如 \(p_\theta(s' \mid s, a)\) 的转移分布。这一分布在统计意义上可以拟合得很好，但它并不等于动作的因果效应。为了看清二者的差距，先看一个强化学习中的具体例子。
+
+假设训练数据来自一个由人类远程操作的机械臂，任务是把方块堆到桌上。操作员发出移动指令，机械臂因此移动；同一时刻，画面里也会出现他的手。手是操作过程留下的观测，机械臂的移动由指令造成。训练数据里，手、移动指令和机械臂移动几乎总是一起出现。若转移模型 \(p_\theta(s'\mid s,a)\) 主要依据画面中的手来预测下一步，它就会把这层相关学成“手的出现导致机械臂移动”。部署到自主运行时，画面里没有手。即使输入了移动指令，模型仍可能预测机械臂停止；实际执行这条指令后，机械臂仍会移动。画面中的手是与指令同时出现的观测，移动指令才是改变机械臂的动作。模型学偏，是因为它用画面中的手替代了指令。
+
+未观测混杂需要一条同时影响动作和结果的共同原因。若操作员根据画面没有记录的负载来选择指令，而负载也改变机械臂的实际运动，负载就同时影响动作和结果。日志拟合的 \(p(s'\mid s,a)\) 会把这一共同原因混进转移；干预分布 \(P(s'\mid s, do(a))\) 则切断动作对负载的依赖。
+
+这里的关键概念是\textbf{干预}。在统计模型中，“看到手”是一个观测条件；在控制问题中，“发出移动指令”是一个干预动作。二者在数学上写法相似，但含义完全不同。Pearl 的因果阶梯把这类问题分为三层：
+
+\begin{table}[htbp]
+  \caption{因果推理三层次}
+  \label{tab:causal-ch2}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.28\textwidth}p{0.48\textwidth}}
+  \toprule
+  \textbf{层次} & \textbf{数学表达} & \textbf{典型问题} \\
+  \midrule
+  关联 & \(P(y \mid x)\) & 看到 \(x\) 时，\(y\) 的概率是多少？ \\
+  干预 & \(P(y \mid do(x))\) & 如果强制 \(X=x\)，\(Y\) 会如何变化？ \\
+  反事实 & \(P(y_x \mid x', y')\) & 如果当时做了不同选择，结果会怎样？ \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{结构因果模型与 do 算子}
+
+\begin{definition}[结构因果模型]
+结构因果模型（Structural Causal Model, SCM）由三元组 \((U, V, F)\) 定义，其中 \(U\) 为外生变量，\(V\) 为内生变量，\(F\) 为一组结构方程
+\begin{equation}
+  V_i = f_i(\mathrm{PA}(V_i), U_i),
+\end{equation}
+其中 \(\mathrm{PA}(V_i)\) 是 \(V_i\) 的父节点。SCM 可以表示为有向无环图（DAG）。
+\end{definition}
+
+SCM 与普通概率图模型的区别在于：SCM 中的箭头表示因果方向，而不仅仅是统计相关。箭头 \(X \to Y\) 意味着 \(X\) 是 \(Y\) 的原因，改变 \(X\) 会改变 \(Y\)；反过来改变 \(Y\) 不会直接改变 \(X\)。
+
+\begin{definition}[干预]
+对变量 \(X\) 施加干预 \(do(X=x)\)，意味着在 SCM 中将结构方程 \(X = f_X(\mathrm{PA}(X), U_X)\) 替换为 \(X = x\)，保持其他方程不变。干预分布记为 \(P(Y \mid do(X=x))\)。
+\end{definition}
+
+\(do\) 算子的直观含义是：\textbf{在因果图中切断所有指向 \(X\) 的箭头，强制 \(X\) 取给定值}。这意味着 \(X\) 不再受其父节点影响，只受外部控制。在机械臂例子中，\(do(a=\text{移动})\) 表示由控制系统直接发出移动指令，这条指令不再取决于操作员是否在操作。\(a=\text{移动}\) 而不加 \(do\)，表示观察到机械臂正在移动；在训练数据里，这通常同时意味着画面中有操作员的手。
+
+\subsection{动作在强化学习中就是干预}
+
+强化学习中的动作选择本质上就是对环境施加干预。环境转移核 \(T(s'\mid s,a)\) 指的就是 \(P(s'\mid s,do(a))\)。有未观测混杂时，由日志拟合的 \(p_\theta(s'\mid s,a)\) 才会偏离这个干预分布。上面的机械臂例子里，学偏的是日志拟合出的 \(p_\theta\)：训练时手和移动指令几乎总是一起出现，\(p_\theta(s' \mid s, a)\) 便可能依据画面中的手来预测机械臂是否移动；\(P(s' \mid s, do(a))\) 保留的是发出指令后机械臂如何移动。负载未写入观测时，日志里的条件分布还会偏离干预分布。
+
+这正是因果世界模型的研究动机。若部署分布里存在训练日志中的混杂，只拟合条件分布 \(p_\theta(s'\mid s,a)\) 会偏离干预效应。现实中常见的混杂来源包括：数据由人类专家采集、环境中有其他智能体、观测中存在共同原因等。
+
+\begin{note}
+\(do\) 操作对应于实际控制中的硬件指令：关节电机指令直接写入硬件，不受观测噪声干扰。因此，控制问题天然是干预问题，而不是纯预测问题。这一点区分了世界模型与普通生成模型：生成模型只需拟合 \(P(o)\)。世界模型要拟合执行动作之后的未来分布。部分可观测时，预测以截至当前的历史 \((o_{1:t}, a_{0:t-1})\) 或信念 \(b_t\) 为条件，再给定当前动作 \(a_t\)，写作 \(P(o_{t+1}\mid b_t, do(a_t))\)。
+\end{note}
+
+\subsection{反事实可识别性及其限制}
+
+因果阶梯的第三层是反事实：给定实际发生的 \(X=x', Y=y'\)，问“如果当时做 \(X=x\)，\(Y\) 会怎样”。反事实比干预更强：它不仅要求 \(do\) 下的分布，还要求在同一外生变量 \(U\) 下比较不同干预。反事实估计在世界模型中有两个直接应用：\textbf{信用分配}（判断哪个动作导致成功/失败）与\textbf{想象规划}（评估候选动作序列的后果）。
+
+但反事实不是无条件可识别的。Pearl 的可识别性理论指出，在一般结构因果模型下，反事实估计通常需要以下条件：
+
+\begin{enumerate}
+  \item \textbf{结构已知或可识别}：SCM 的结构方程或因果图必须已知，或可从数据与假设中识别；
+  \item \textbf{外生分布可识别}：外生变量 \(U\) 的分布必须可从观测数据中识别；
+  \item \textbf{干预可执行}：动作可以被外部强制设定，而不是仅仅被观测到。
+\end{enumerate}
+
+结构方程和外生变量的分布都已给定时，反事实可以在同一组外生变量下直接计算。结构未知、只能从观测数据出发时，未观测混杂会使反事实在非参数模型中一般不可识别。
+
+前门准则处理的是干预这一层。设中介变量 \(Z\) 承接了 \(X\) 对 \(Y\) 的全部有向影响，并且满足前门准则的图条件，则干预分布为
+\begin{equation}
+  P(y\mid do(x))=\sum_z P(z\mid x)\sum_{x'}P(y\mid x',z)P(x').
+\end{equation}
+这个分布回答强制 \(X=x\) 之后 \(Y\) 会怎样。反事实 \(P(y_x\mid x',y')\) 还要结合已经发生的 \(X=x'\) 与 \(Y=y'\)，在同一外生条件下改做 \(X=x\)。得到干预分布之后，仍要回到结构方程才能计算这一问。世界模型通常只学 \(p(s' \mid s, a)\)，不显式建模 SCM，因此\textbf{反事实在一般情况下不可识别}。这正是第11章安全验证中“因果干预”与“扰动式生成”的分野：扰动式方法可以制造碰撞，但无法回答“是哪个智能体的哪一步行为在因果上导致了风险”；因果干预方法先识别关键智能体，再移除其安全裕度，使风险通过自然交互传播，从而让危险场景在因果上可归因。
+
+\begin{remark}
+反事实可识别性限制是“预测得准不等于决策得好”的因果版本。一个世界模型可以在 \(p(s'\mid s,a)\) 上拟合得很好，却在反事实问题上给出错误答案，因为它没有建模混杂、没有识别结构、没有真正执行干预。第10章 WAM 的“动作-状态一致性”、第11章 DA-WAM 的“动作特定决策信息性”、第13章的“因果推理挑战”，都是这一限制的工程回应。
+\end{remark}
+
+\begin{highlightquote}
+世界模型的预测能力可以分为两层：一层是拟合数据分布的统计预测，另一层是回答“如果我做不同的事会怎样”的因果预测。前者能通过任何生成模型实现，后者才与决策直接相关。两者之间的差距，是世界模型研究中最容易被忽视也最难弥合的部分。
+\end{highlightquote}
+
+
+% ============================================================
+\section{强化学习与策略优化基础}
+% ============================================================
+
+2.6 节讨论了如何用世界模型进行在线规划（MPC）。然而，当动作空间极高维或环境要求极低延迟时，每一步都进行在线搜索是不现实的。此时，我们需要将世界模型作为“训练场”，在潜空间中直接训练一个参数化的策略网络。这就是基于模型的强化学习（Model-Based RL, MBRL）的核心思想。在进入第4章 Dreamer 的具体实现之前，本节简要回顾强化学习中策略优化的数学基础。
+
+\subsection{值函数与贝尔曼期望方程}
+
+在 MDP 中，策略 \(\pi(a \mid s)\) 的好坏可以通过\textbf{状态价值函数} \(V^\pi(s)\) 来评估，它表示从状态 \(s\) 出发，遵循策略 \(\pi\) 所能获得的期望折扣回报：
+\begin{equation}
+  V^\pi(s) = \mathbb{E}_{\tau \sim p_\pi} \left[ \sum_{k=0}^{\infty} \gamma^k r_{t+k} \mid s_t = s \right].
+\end{equation}
+类似地，\textbf{动作价值函数} \(Q^\pi(s, a)\) 表示在状态 \(s\) 强制采取动作 \(a\)，之后遵循策略 \(\pi\) 的期望回报：
+\begin{equation}
+  Q^\pi(s, a) = \mathbb{E}_{\tau \sim p_\pi} \left[ \sum_{k=0}^{\infty} \gamma^k r_{t+k} \mid s_t = s, a_t = a \right].
+\end{equation}
+这两者满足著名的\textbf{贝尔曼期望方程}（Bellman Expectation Equation）：
+\begin{equation}
+  V^\pi(s) = \sum_{a} \pi(a \mid s) \left[ R(s, a) + \gamma \sum_{s'} T(s' \mid s, a) V^\pi(s') \right].
+\end{equation}
+它揭示了当前状态的价值等于“当下的即时奖励”加上“打折后的未来价值期望”。强化学习的根本目标，就是找到一个最优策略 \(\pi^*\)，使得所有状态的 \(V^\pi(s)\) 最大化。
+
+\subsection{策略梯度与对数求导技巧}
+
+当策略由神经网络参数化（即 \(\pi_\omega(a \mid s)\)）时，我们无法直接通过贝尔曼方程求出解析解，而需要使用梯度上升来最大化目标函数：
+\begin{equation}
+  J(\omega) = \mathbb{E}_{\tau \sim p_\omega(\tau)} \left[ G(\tau) \right],
+\end{equation}
+其中 \(\tau = (s_0, a_0, r_0, s_1, a_1, r_1, \dots)\) 是轨迹，\(G(\tau) = \sum_{t=0}^T \gamma^t r_t\) 是轨迹回报，以免与奖励函数 \(R(s,a)\) 混用。\(p_\omega(\tau)\) 是策略 \(\omega\) 下产生该轨迹的概率。
+
+直接对 \(J(\omega)\) 求导面临一个痛点：期望 \(\mathbb{E}\) 是分布 \(p_\omega(\tau)\) 的函数。为此，我们引入\textbf{对数求导技巧}（Log-Derivative Trick，也叫似然比技巧）。
+
+利用恒等式 \(\nabla_\omega p_\omega(\tau) = p_\omega(\tau) \nabla_\omega \log p_\omega(\tau)\)，梯度写为
+\begin{equation}
+  \nabla_\omega J(\omega) = \mathbb{E}_{\tau \sim p_\omega(\tau)} \left[ \nabla_\omega \log p_\omega(\tau)\, G(\tau) \right].
+\end{equation}
+由于 \(p_\omega(\tau) = p(s_0) \prod_{t} \pi_\omega(a_t \mid s_t) T(s_{t+1} \mid s_t, a_t)\)，转移核 \(T\) 与 \(\omega\) 无关，梯度只作用于策略：
+\begin{equation}
+  \nabla_\omega \log p_\omega(\tau) = \sum_{t=0}^T \nabla_\omega \log \pi_\omega(a_t \mid s_t).
+\end{equation}
+这就是著名的 \textbf{REINFORCE 算法}\cite{williams1992simple}。如果一条轨迹的回报 \(G(\tau)\) 很高，就提高产生这条轨迹的动作的概率。
+
+然而，REINFORCE 存在致命的\textbf{高方差}问题。由于每次采样得到的回报波动极大，且只能在整个轨迹结束后才更新一次，导致模型训练极不稳定。
+
+\subsection{Actor-Critic 架构}
+
+为了降低策略梯度的方差，我们引入\textbf{Actor-Critic} 架构。其核心思想是用一个神经网络（Critic）去估计值函数 \(V^\pi(s)\) 或 \(Q^\pi(s,a)\)，以此作为策略（Actor）更新时的“基准线”或权重。
+
+\textbf{Actor}（策略网络）：负责生成动作，参数记为 \(\omega\)。
+\textbf{Critic}（价值网络）：负责评估动作的好坏，参数记为 \(\psi\)。
+
+将轨迹回报 \(G(\tau)\) 换成优势估计 \(\hat A(s_t,a_t)\)（Advantage Function），它衡量动作 \(a_t\) 比平均表现好多少：
+\begin{equation}
+  A^\pi(s, a) = Q^\pi(s, a) - V^\pi(s).
+\end{equation}
+Actor 的梯度更新变为：
+\begin{equation}
+  \nabla_\omega J(\omega) \approx \mathbb{E}_{\pi_\omega} \left[ \sum_{t} \gamma^t \nabla_\omega \log \pi_\omega(a_t \mid s_t) \hat{A}(s_t, a_t) \right].
+\end{equation}
+
+Critic 的目标是最小化值函数的预测误差，通常使用时序差分（TD）误差：
+\begin{equation}
+  \mathcal{L}_{\text{Critic}}(\psi) = \mathbb{E} \left[ \left( r_t + \gamma \,\mathrm{sg}\!\left(V_\psi(s_{t+1})\right) - V_\psi(s_t) \right)^2 \right].
+\end{equation}
+
+在无模型强化学习（如 A3C、PPO）中，Actor-Critic 必须在真实环境中采样。但在 Dreamer（第4章）中，由于我们拥有世界模型，Critic 和 Actor 可以直接在潜在空间（Latent Space）中进行想象滚动（Imagination），用世界模型预测出的虚拟奖励 \( \hat{r}_t \) 和虚拟状态 \( z_{t+1} \) 来更新网络。这极大提升了样本效率。但如第2.3节所述，想象轨迹中的模型偏差可能被策略利用，因此需要短时域与真实数据校正。KL 平衡用于稳定世界模型训练。
+
+\subsection{探索与利用：熵正则化}
+
+在强化学习中，智能体面临“探索”（Exploration，尝试新动作以发现更高奖励）与“利用”（Exploitation，执行已知能带来高奖励的动作）的矛盾。如果 Actor 总是输出确定的动作（如取最大概率），它可能会陷入局部最优，永远找不到更好的策略。
+
+为了让策略在训练初期保持随机性，我们将\textbf{信息论中的熵}（见 2.5 节）引入目标函数，作为\textbf{熵正则化}（Entropy Regularization）：
+\begin{equation}
+  J_{\text{ent}}(\omega) = J(\omega) + \lambda \mathbb{E}_{s \sim d^{\pi}} \left[ H(\pi_\omega(\cdot \mid s)) \right],
+\end{equation}
+其中 \(H(\pi_\omega(\cdot \mid s)) = -\sum_a \pi_\omega(a \mid s) \log \pi_\omega(a \mid s)\) 是策略的熵，\(\lambda > 0\) 是熵正则化系数，以免与 KL 平衡系数 \(\alpha\) 以及 MPPI 的温度 \(\kappa\) 混用。
+
+最大化熵意味着鼓励策略输出尽可能均匀的概率分布。随着训练进行，\(\lambda\) 可以逐渐衰减，让智能体从“广泛探索”平滑过渡到“贪婪利用”。在 Dreamer 系列和最新的 WAM 范式中，熵正则化是防止策略过早收敛、提升鲁棒性的标准组件。
+
+
+% ============================================================
+\section{本章小结}
+\label{sec:ch2-summary}
+% ============================================================
+
+本章给出了后续十一章反复使用的七组数学工具。它们不是并列的知识点，而是按“建模—偏差—训练—压缩—规划—因果—决策”层层递进：
+
+\begin{itemize}
+  \item \textbf{MDP 与 POMDP}（2.2 节）描述状态可观测与不可观测两种情况下的交互结构。信念状态是 POMDP 的充分统计量，但精确维护不可行，因此世界模型用 RSSM 的确定性记忆和随机潜态分布近似它。在 Atari Pong 中，\(z_t\) 需要结合历史观测与动作，才能推断单帧里看不到的球速。
+  \item \textbf{模型偏差与误差传播}（2.3 节）是全书第二主线。一步误差在多步 rollout 中可能指数放大；策略会主动利用模型偏差，导致“想象成功、真实失败”。诊断指标包括多步误差增长率 \(\rho(H)\) 与模型利用差距 \(\Delta_{\mathrm{exploit}}\)；缓解策略包括短时域、短模型 rollout、集成不确定性与真实数据校正。KL 平衡见 DreamerV2，用于稳定训练\cite{hafner2021mastering}。
+  \item \textbf{潜变量模型、变分推断与 ELBO}（2.4 节）给出训练世界模型的可优化目标。时序 ELBO 由重建项与 KL 正则项组成，是 RSSM、Dreamer 的训练基础。
+  \item \textbf{信息论}（2.5 节）用熵、互信息与信息瓶颈刻画潜在状态保留什么、丢弃什么。\(I(z_t; o_t)\)、\(I(z_t; a_{t-1}\mid z_{t-1})\) 与 \(I(z_t; z_{t+1}\mid a_t)\) 分别对应信息保留、动作是否改变转移与长时可预测性。\(\beta\)-VAE 与 DreamerV2 的 KL 平衡是两条实现路径。
+  \item \textbf{规划与 MPC}（2.6 节）说明如何用世界模型选动作。策略学习与在线规划是两条主要路线。PlaNet 用 CEM 在潜在空间做在线规划，TD-MPC 结合值函数缩短规划时域，Dreamer 用 Actor-Critic 替代在线规划。
+  \item \textbf{因果推理}（2.7 节）区分预测分布与干预分布。动作是干预而非观测，因此世界模型若只学 \(P(s' \mid s, a)\)，在存在混杂因素时会失效，这是因果世界模型的研究动机。2.7.4 节进一步指出反事实可识别性的条件与限制。
+  \item \textbf{强化学习与策略优化}（2.8 节）提供了在模型内部直接更新策略的数学框架。通过对数求导技巧推导策略梯度，并结合 Actor-Critic 架构与优势函数降低方差；同时利用熵正则化在探索与利用之间取得平衡，这正是第4章 Dreamer 在想象中训练策略的基础。
+\end{itemize}
+
+\subsubsection*{七组工具的典型失效形态}
+本章的七组工具各有其假设。假设成立时，工具给出结论；假设不成立时，失败不会以“公式报错”的形式出现，而是以某种可观测的信号出现。表~\ref{tab:ch2-failure-by-tool} 按“哪个工具失效”组织，供读者在后续章节遇到异常时反查。例如，在第4章看到 Dreamer 的后验坍塌时，回到这张表第一行。这时编码器忽略观测，潜态退回先验，KL 趋近于 0，重建误差升高。在第11章看到因果混淆时，回到第四行，确认是因果建模中的“无未观测混杂”假设被破坏。
+
+\begin{table}[htbp]
+  \caption{本章七组工具的典型失效形态与诊断指标}
+  \label{tab:ch2-failure-by-tool}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.24\textwidth}p{0.28\textwidth}p{0.12\textwidth}}
+  \toprule
+  \textbf{失效的工具} & \textbf{症状} & \textbf{诊断指标} & \textbf{首次展开} \\
+  \midrule
+  ELBO 的 KL 正则项 & 后验坍塌：编码器忽略观测，潜态退化为先验 & KL 趋零、重建误差高、潜态线性探测差 & 2.4、第4章 \\
+  误差传播的 Lipschitz 假设 & 长 rollout 后轨迹漂移、发散 & 误差增长率 \(\rho(H)=\mathcal{E}(2H)/\mathcal{E}(H)\)，\(\rho\) 随 \(H\) 继续变大才是指数发散 & 2.3、第4、13章 \\
+  模型偏差的“小偏差”假设 & 模型利用：想象成功率高、真实成功率低 & 想象/真实成功率落差随 \(H\) 增大 & 2.3、第4、10章 \\
+  因果建模的“无未观测混杂”假设 & 因果混淆：反事实测试失败 & 反事实预测误差、干预分布偏差 & 2.7、第11章 \\
+  MPC 的“有限时域足够”假设 & 规划发散：长时域上回报下降 & 回报随规划时域的变化曲线 & 2.6、第4章 \\
+  KL 平衡的 \(\alpha\) 方向 & KL 失衡：先验/后验一方主导，训练不稳定 & KL 两项的比值、梯度范数 & 2.4、第4章 \\
+  信息瓶颈的 \(\beta\) 选择 & 表征过压缩或过拟合 & \(I(z_t;o_t)\) 与 \(I(z_t;z_{t+1}\mid a_t)\) 的权衡曲线 & 2.5、第6章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsubsection*{本章的定位与后续章节的分工}
+本章给出数学工具，具体架构留到后续章节。表~\ref{tab:ch2-tool-range} 标出分工：本章讲工具本身，后续章节讲这些工具在具体架构中的实现、失效与改进。例如，POMDP 给出“信念是充分统计量”，第4章的 RSSM 说明如何用 GRU 加随机潜态实现它；ELBO 给出可优化的下界，第6章再讨论优化出的潜态是否对决策有用。
+
+\begin{table}[htbp]
+  \caption{本章七组工具的适用范围与后续章节的分工}
+  \label{tab:ch2-tool-range}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.26\textwidth}p{0.26\textwidth}p{0.14\textwidth}}
+  \toprule
+  \textbf{工具} & \textbf{本章能回答} & \textbf{本章不展开} & \textbf{详见} \\
+  \midrule
+  POMDP 与信念状态 & 状态不可观测时，决策需要历史压缩；信念是充分统计量 & 如何用神经网络参数化信念、如何训练；多智能体时如何维护联合信念 & 第4章 RSSM、第12章 \\
+  模型偏差与误差传播 & 偏差会随 rollout 放大；策略会利用偏差 & 如何设计架构抑制放大、如何集成不确定性 & 第4、7、13章 \\
+  ELBO 与变分推断 & 给出可优化的下界；重建-KL 权衡 & 优化 ELBO 得到的潜态是否对决策有用 & 第6章 JEPA、信息瓶颈 \\
+  信息论 & 潜态应保留什么、丢弃什么；互信息可量化 & 如何在训练中稳定地优化互信息目标 & 第4章、第6章 \\
+  MPC 与规划 & 滚动时域、CEM/MPPI 的基本流程 & 高维动作空间、实时约束下的规划 & 第4、10、11章 \\
+  因果推理 & 区分干预与观测；反事实可识别的条件 & 如何从数据中识别因果结构、如何嵌入世界模型 & 第11章因果世界模型 \\
+  策略优化 & 策略梯度、Actor-Critic、熵正则化 & 如何在世界模型内部稳定地训练策略 & 第4章 Dreamer、第10章 WAM \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{本章遗留问题与第3章任务。} 本章反复出现“模型偏差”“误差传播”“模型利用”“反事实可识别性”，但只给了数学框架，没有给具体架构。第3章先回答观测如何进入模型：当输入不再只是一张图像，而是语言、深度、点云、音频、本体感受和动作时，状态应该定义在哪一层。第4章再以 RSSM 与 Dreamer 为例，展示 POMDP、ELBO、误差传播与 MPC 在一个具体架构中如何实现：RSSM 如何用确定性-随机性混合路径近似信念状态；KL 平衡如何缓解后验坍塌；短想象时域如何控制模型利用；Dreamer 如何在想象轨迹上训练 Actor-Critic。第5章讨论视频生成世界模型的信息论目标，第6章讨论 JEPA 的表征预测，第7章讨论 SSM 的状态空间建模，第8章讨论 3D/4D 几何表示，第9章讨论代码世界模型。第10—12章讨论具身智能、自动驾驶与多智能体中的应用，第13章讨论评测与部署。
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 写出随机变量、联合分布、边缘分布与条件概率的定义。贝叶斯公式中的先验、似然和后验分别指什么？
+  \item[\textbf{[基础]}] 写出 MDP 的五元组定义，并说明它的两个关键假设。为什么 GridWorld 近似满足这两个假设，而 Atari Pong 不满足第二个？
+  \item[\textbf{[基础]}] 写出 POMDP 的七元组定义，并说明它相比 MDP 多出的两个元素 \(O\) 与 \(\Omega\) 在 Pong 中的具体含义。
+  \item[\textbf{[基础]}] 推导贝叶斯滤波公式~\eqref{eq:bayes-filter-ch2}，并说明信念状态为何是 POMDP 的充分统计量。世界模型的潜在状态 \(z_t\) 在什么意义上替代了信念状态？
+  \item[\textbf{[基础]}] 请用表~\ref{tab:assumptions-ch2} 的框架，说明“马尔可夫性”与“潜态完备”两条假设在视频生成世界模型中是否成立，失效时会发生什么。
+  \item[\textbf{[基础]}] 请用表~\ref{tab:ideal-vs-engineering-ch2} 的框架，说明 RSSM 的变分后验近似了哪一个理想量，近似误差来自哪里。
+  \item[\textbf{[基础]}] 定义模型偏差与模型利用差距。请用式~\eqref{eq:rollout-error-bound-ch2} 解释为什么长 rollout 中误差会放大。该上界是启发式还是严格定理？
+  \item[\textbf{[基础]}] 说明潜变量模型中“后验不可解”的具体原因。为什么不能直接优化 \(\mathrm{KL}(q_\phi(z \mid o) \parallel p_\theta(z \mid o))\)，而要用 ELBO 作为替代目标？
+  \item[\textbf{[基础]}] 请分别推导静态 ELBO~\eqref{eq:elbo-ch2} 和时序 ELBO~\eqref{eq:wm-elbo-ch2}，并说明动作如何通过确定性状态 \(h_t\) 进入后者。
+  \item[\textbf{[基础]}] 证明定理~\ref{thm:elbo-kl-ch2}，并说明 ELBO 与真实对数似然之间的差距是什么。
+  \item[\textbf{[基础]}] 计算两个一维高斯分布 \(\mathcal{N}(\mu_1, \sigma_1^2)\) 与 \(\mathcal{N}(\mu_2, \sigma_2^2)\) 之间的 KL 散度，并说明它在 RSSM 训练中作为正则项时的作用。
+  \item[\textbf{[基础]}] 解释信息瓶颈目标~\eqref{eq:ib-ch2} 中两项的含义与 \(\beta\) 的作用。对于视频生成世界模型，\(X\)、\(Y\)、\(Z\) 分别对应什么？
+  \item[\textbf{[基础]}] 策略学习与在线规划各有什么优缺点？在什么任务中你会优先选择哪条路线？
+  \item[\textbf{[基础]}] 描述 MPC 的滚动时域流程，并比较 CEM 与 MPPI 的异同。PlaNet、TD-MPC、Dreamer 在规划方式上的核心区别是什么？
+  \item[\textbf{[基础]}] 写出一个简单 SCM 的例子，并分别计算 \(P(y \mid x)\)、\(P(y \mid do(x))\) 与反事实 \(P(y_x \mid x', y')\)。
+  \item[\textbf{[基础]}] 环境转移核 \(T(s'\mid s,a)\) 就是 \(P(s'\mid s, do(a))\)。为什么在有未观测混杂时，由日志拟合的 \(p_\theta(s'\mid s,a)\) 会偏离这一干预分布？请用本章负载混杂的例子或其他强化学习场景说明。
+  \item[\textbf{[基础]}] 前门准则识别的是因果阶梯的哪一层？它能否推出反事实 \(P(y_x\mid x',y')\)？
+  \item[\textbf{[思辨]}] 为什么说“预测得准不等于决策得好”？请从模型偏差、模型利用与闭环误差累积三个角度分析，并结合表~\ref{tab:ch2-failure-by-tool} 中的至少两类失败模式说明。
+  \item[\textbf{[思辨]}] 请选择一篇世界模型论文，判断它是否报告了表~\ref{tab:ch2-failure-by-tool} 中至少一行对应的诊断指标。若没有报告，说明这会对结论可信度产生什么影响；若报告了，说明它用的是哪个指标、对应哪一组工具的失效。
+  \item[\textbf{[动手]}] \textbf{任务 2-1：让 ELBO 训练出一个能预测未来的潜态。}
+  \begin{enumerate}
+    \item \textbf{环境}：一维潜态动力学 \(s_{t+1}=0.9s_t+0.1a_t+\epsilon_t\)，\(\epsilon_t\sim\mathcal{N}(0,0.1^2)\)；观测 \(o_t=s_t+\eta_t\)，\(\eta_t\sim\mathcal{N}(0,0.2^2)\)。
+    \item \textbf{模型}：潜态 \(z_t\in\mathbb{R}^2\)，编码器/解码器为 2 层 MLP；动力学为线性高斯。
+    \item \textbf{训练}：用时序 ELBO（式~\eqref{eq:wm-elbo-ch2}），并给 KL 项乘上权重 \(\beta\in\{0.1,1,10\}\) 训练三个模型。这里的 \(\beta\) 是 \(\beta\)-VAE 的 KL 权重。信息瓶颈目标是 \(\min I(X;Z)-\beta I(Z;Y)\)，\(\beta\) 越大越保留关于 \(Y\) 的信息；\(\beta\)-VAE 的 \(\beta\) 越大，KL 惩罚越强、压缩越强。
+    \item \textbf{观察}：绘制每个模型的“重建误差 vs KL”曲线；计算潜态 \(z_t\) 与真实状态 \(s_t\) 的线性相关系数。
+    \item \textbf{回答}：哪个 \(\beta\) 出现了后验坍塌？坍塌时 KL、重建误差、线性相关系数分别是什么表现？请用表~\ref{tab:ch2-failure-by-tool} 第一行解释你的观察。
+  \end{enumerate}
+  \item[\textbf{[动手]}] \textbf{任务 2-2：让策略在想象中“作弊”。}
+  \begin{enumerate}
+    \item \textbf{环境与模型}：沿用任务 2-1 的模型，加一个用 CEM 规划到目标状态的简单规划器（规划时域 \(H\in\{5,15,30\}\)，样本 500，精英 50）。
+    \item \textbf{操作}：对每个 \(H\)，分别在“模型内”和“真实环境”中执行规划器，记录成功率。
+    \item \textbf{观察}：绘制“模型内成功率”与“真实环境成功率”随 \(H\) 变化的曲线；计算两者之差，作为模型利用的成功率代理。
+    \item \textbf{回答}：该成功率代理的绝对值是否随 \(H\) 增大？如果始终为零，说明模型偏差太小或规划器太弱，请减小模型容量，或缩短训练，使模型偏差变大后再观察。请用式~\eqref{eq:model-exploitation-ch2} 与表~\ref{tab:ch2-failure-by-tool} 第三行解释你的观察。式~\eqref{eq:model-exploitation-ch2} 定义的是回报差 \(\Delta_{\mathrm{exploit}}\)；本实验记录的是成功率代理，二者分开报告。成功率代理为负时，说明模型低估了真实成功率。
+  \end{enumerate}
+\end{problemset}
+
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

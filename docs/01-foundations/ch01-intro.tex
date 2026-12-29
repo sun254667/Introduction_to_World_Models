@@ -1,0 +1,851 @@
+% 第1章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{世界模型简介}
+\label{ch:intro}
+\begin{refsection}
+
+\begin{introduction}
+  \item 世界模型是什么：直观定义、形式化轮廓、四组件与想象回路
+  \item 世界模型不是什么：七类用法、五个误解与本书边界
+  \item 为什么需要世界模型：直接策略学习的局限与五类动机
+  \item 从认知科学到人工智能：心智模型与预测编码
+  \item 世界模型能做什么：两大基础功能、三类上层功能与两条分支
+  \item 如何定位世界模型：六轴分类框架
+  \item 世界模型的核心权衡
+  \item 发展脉络：从心智模型到 WAM
+  \item 世界模型与 LLM 的融合趋势
+  \item 评测挑战与典型失败模式预览
+  \item 全书结构与阅读指南
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{术语与边界}：区分认知科学心智模型、RL 环境模型、视频生成世界模拟器、机器人 WAM、3D/4D 几何世界模型与语言世界模型，说明本书主线与边界；
+  \item \textbf{动机与概念}：解释为什么不直接学策略，说出世界模型的五类动机，区分预测与想象，画出世界模型四组件与 rollout 想象回路；
+  \item \textbf{功能与定位}：解释世界模型的两大基础功能与三类上层功能，使用六轴分类框架定位一篇世界模型论文，并说明决策型与生成式两条分支为何评估不可比；
+  \item \textbf{发展脉络}：概述世界模型从认知科学萌芽到 WAM 阶段的演进历程，说明其与 LLM 融合的三条主要路径，并能区分共识、争议与时效性结论；
+  \item \textbf{评测立场}：理解“预测得准不等于决策得好”这一贯穿全书的评测核心立场，能列出至少五类典型失败模式及其诊断指标。
+\end{itemize}
+
+\vspace{\baselineskip}
+世界模型（World Model）旨在为智能体构建环境状态表示并预测其动态变化，是当前人工智能领域最受关注的研究方向之一。但“世界模型”一词本身是多义的：认知科学用它指人类心智中的“小规模现实模型”，强化学习用它指可支持规划的环境动力学模型，视频生成社区用它指“世界模拟器”，机器人社区则用 World Action Model（WAM）指联合预测未来与动作的模型。本章的组织逻辑是：\textbf{先给出定义，再划清边界，然后讲动机、来源、功能、定位、权衡、历史与评测立场}。这样读者在遇到“某某工作是不是世界模型”时，有一个可对照的标准。
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：先定义，再区分用法，最后建立概念全景}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+本章沿“定义—区分用法—动机—来源—功能—定位—权衡—历史—融合—评测—结构”展开。第1.1节先给出世界模型的直观定义、形式化轮廓、四组件与“预测与想象”的区分，为后续区分用法提供对照标准。第1.2节再给出七类常见用法、五个误解与本书主线定义。主线是服务于规划与决策的环境动力学模型，视频生成、3D/4D 和语言世界模型作为并列路线讨论，不替代该定义。第1.3节说明为什么不直接学策略，给出五类动机。第1.4节从认知科学根源出发，介绍心智模型与预测编码。第1.5节把“能做什么”与“分成哪两条分支”放在一起讲，因为功能决定分支。第1.6节给出贯穿全书的六轴分类框架。第1.7节列出核心权衡。第1.8节梳理从心智模型到 WAM 的六阶段演进，并标注共识、争议与时效。第1.9节概览世界模型与 LLM 的融合趋势。第1.10节讨论评测挑战，并预览典型失败模式。第1.11节给出全书问题链、章节结构与阅读路径。第1.12节为本章小结。
+\end{tcolorbox}
+
+
+\section{世界模型是什么：直观定义与形式化轮廓}
+\label{sec:wm-definition-ch1}
+
+在讨论“世界模型不是什么”之前，先给出一个定义。这不是为了用定义终结争论，而是为了给后续区分用法一个可对照的标准：当读者看到一种“世界模型”用法时，可以问“它和这个定义差在哪”。
+
+\subsection{直观定义与形式化轮廓}
+\label{sec:wm-intuitive-formal-ch1}
+
+在人工智能领域，世界模型通常被定义为通过学习得到的环境动力学预测模型，它将观测映射到紧凑的潜在状态（或显式状态）空间，并在给定智能体动作的条件下预测环境的未来演化。直观地说，世界模型回答三个问题：
+\begin{enumerate}
+  \item 世界现在处于什么状态？
+  \item 如果智能体采取某个动作，世界接下来会如何变化？
+  \item 智能体如何利用这种预测来更好地决策？
+\end{enumerate}
+
+更精确地，大多数世界模型可以被纳入部分可观测马尔可夫决策过程（POMDP）的形式化框架中。一个 POMDP 通常由以下要素刻画：状态空间 \(S\)、动作空间 \(A\)、观测空间 \(\Omega\)、转移函数 \(T(s'\mid s,a)\)、奖励函数 \(R(s,a)\)、观测函数 \(O(o\mid s',a)\) 以及折扣因子 \(\gamma\)。真实状态看不见，所以模型先根据历史观测和动作，估计当前潜在状态 \(z_t\)，再用下面三个分布和一个确定性记忆更新描述环境怎样变化。
+
+\begin{definition}[世界模型的形式化轮廓] \label{def:worldmodel-ch1}
+设 \(z_t\) 为潜在状态，\(a_t\) 为动作，\(o_t\) 为观测。世界模型通过以下三个分布和一个确定性记忆更新描述环境的动态：
+\begin{equation}
+   \label{eq:wm-distributions-ch1}
+   \begin{aligned}
+   &\text{确定性记忆：} h_{t} = f_{\theta}(h_{t-1}, z_{t-1}, a_{t-1}), \\
+   &\text{动力学先验：} p_{\theta}(z_{t} \mid h_{t}), \\
+   &\text{滤波后验：} q_{\phi}(z_{t} \mid h_{t}, o_{t}), \\
+   &\text{重建/解码器：} p_{\theta}(o_{t} \mid h_{t}, z_{t}).
+   \end{aligned}
+\end{equation}
+其中 \(\theta\) 为生成模型参数，\(\phi\) 为推断模型参数。世界模型的训练通常最大化一个证据下界（ELBO），该下界结合了重建项和 KL 正则化项。更完整的数学推导、变分推断与信息论基础请参见第2章。
+\end{definition}
+
+\begin{remark}
+上述形式化框架涵盖了大多数经典世界模型的数学结构。对于基于 JEPA 的预测式世界模型，其目标函数不包含观测重建项；对于视频生成世界模型，其目标函数则直接在观测空间中进行。第2章将给出完整的数学基础，第4--9章将分别讨论不同表示下的具体架构。
+\end{remark}
+
+\subsection{世界模型的四个组件与想象回路}
+\label{sec:wm-four-components-ch1}
+
+一个完整的世界模型系统可以拆成四个组件。不同架构覆盖的组件不同，读者在阅读后续章节时应先问：\textbf{这项工作包含哪几个组件？缺少哪个组件？} 图~\ref{fig:wm-four-components-ch1} 给出四组件与 rollout 想象回路。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  comp/.style={rectangle, rounded corners, draw=structurecolor, thick,
+               fill=structurecolor!10, minimum width=2.25cm, minimum height=0.95cm,
+               align=center, font=\footnotesize},
+  data/.style={rectangle, rounded corners, draw=second, thick,
+               fill=second!12, minimum width=1.55cm, minimum height=0.78cm,
+               align=center, font=\footnotesize},
+  arrow/.style={->, thick, structurecolor},
+  imag/.style={->, thick, second!85!black, dashed},
+  real/.style={->, thick, third!70!black}
+]
+  \node[data] (obs) at (0,1.85) {观测 \(o_t\)};
+  \node[comp, minimum width=3.55cm, font=\scriptsize, anchor=west] (enc) at ([xshift=0.72cm]obs.east) {表征模型\\\(z_t\sim q(\cdot\mid z_{t-1},a_{t-1},o_t)\)};
+  \node[data, anchor=west] (zt) at ([xshift=0.72cm]enc.east) {潜态 \(z_t\)};
+  \node[comp, minimum width=2.55cm, anchor=west] (dyn) at ([xshift=0.72cm]zt.east) {动力学模型\\\(\hat z_{t+1}\sim p(\cdot\mid z_t,a_t)\)};
+  \node[comp] (rew) at (dyn |- 0,-1.85) {奖励/终止\\\(\hat r_t,\hat c_t\)};
+
+  \node[comp] (plan) at (zt |- 0,-0.15) {规划器/策略\\\(\pi(a_t\mid z_t)\)};
+  \node[data] (act) at (dyn |- plan) {动作 \(a_t\)};
+  \node[data, anchor=west] (env) at ([xshift=1.25cm]act.east) {环境};
+
+  \draw[arrow] (obs) -- (enc);
+  \draw[arrow] (enc) -- (zt);
+  \draw[arrow] (zt) -- (dyn);
+  \draw[arrow] (zt) -- node[left, font=\scriptsize] {\(z_t\)} (plan);
+  \draw[arrow] (plan) -- (act);
+  \draw[arrow] (dyn.east) -- ++(0.48,0) |- node[pos=0.68, right, font=\scriptsize] {预测结果} (rew.east);
+  \draw[arrow] (rew.west) -- (plan.south |- rew.west) -- (plan.south);
+  \node[font=\scriptsize, anchor=east] at ([xshift=-0.18cm]plan.south |- 0,-1.18) {规划依据};
+  \draw[imag] (act.north) -- node[right, font=\scriptsize, text=second!80!black] {想象回边} (dyn.south);
+  \draw[real] (act) -- node[above=1.5pt, font=\scriptsize] {真实交互} (env);
+  \draw[real, dashed] (env.south) -- ++(0,-2.35) -| node[pos=0.82, left, font=\scriptsize] {下一观测} (obs.south);
+\end{tikzpicture}}
+  \caption{世界模型的四个组件与 rollout 想象回路。表征把观测压成潜态 \(z_t\)。规划器读取 \(z_t\)，并结合奖励/终止信号选择 \(a_t\)。动力学在 \(z_t\) 与 \(a_t\) 下预测下一潜态。动作送回动力学的虚线是想象回路；动作进入环境、环境返回下一观测，是真实交互。奖励/终止模型在部分架构中可省略。}
+  \label{fig:wm-four-components-ch1}
+\end{figure}
+
+四组件视角可以快速定位不同架构：RSSM/PlaNet 通常包含表征、动力学与奖励/终止，Dreamer 再叠加策略\cite{hafner2019planet,hafner2020dreamer}；视频生成世界模型通常只包含表征与动力学（且动作接口弱）\cite{openai2024sora}；JEPA 强调表征与动力学，但常不含奖励模型\cite{lecun2022path}；WAM 把动作生成与未来预测联合起来，覆盖动力学与策略的耦合。WAM 见第10章，WAIM 见第11章。WAIM 指世界-动作交互模型：预测会约束动作，动作也会反过来改写下一轮预测。
+
+\subsection{预测与想象}
+\label{sec:prediction-vs-imagination-ch1}
+
+四组件里最容易混淆的一对概念是“预测”与“想象”。二者的区别不在于是否用到模型，而在于\textbf{模型被调用一次还是多次、是否形成回路}。
+
+\begin{definition}[预测与想象] \label{def:prediction-vs-imagination-ch1}
+\textbf{预测}指给定历史与动作，拟合观测或状态的未来分布；\textbf{想象}指在模型内部反复调用动力学模型，生成一条或多条未来轨迹，用于规划、评估或策略训练。预测是想象的基础，但预测精度不等于想象可用性：长时 rollout 中误差会累积，模型可能生成“预测精度高但决策无用”的未来。
+\end{definition}
+
+这一区分在后续章节反复出现：第4章 Dreamer 的“想象中训练”是典型的想象回路；第5章的视频生成模型多数一次生成一段开环视频，并不在动作回路里反复调用动力学；缺的是闭环想象，不是只能做一步预测。第13章把“想象成功率与真实成功率的落差”作为模型利用的核心诊断指标。
+
+
+\section{世界模型不是什么：七类用法与本书边界}
+\label{sec:wm-disambiguation-ch1}
+
+第1.1节给出了定义。但“世界模型”一词在文献中仍有多义性：同一个词在不同社区指向不同对象，评估标准也完全不同。本节先给出七类常见用法，再列出五个误解，最后给出本书主线的定义与符号约定。
+
+\subsection{七类常见用法}
+\label{sec:wm-seven-usages-ch1}
+
+表~\ref{tab:wm-disambiguation-ch1} 给出七类常见用法及其核心问题、作用与局限、典型评估与对应章节。读者在阅读后续章节时，应先判断一项工作属于哪一类，再判断它的评估指标是否与自己的目标匹配。
+
+\begin{table}[htbp]
+  \caption{“世界模型”一词的七类常见用法与本书边界}
+  \label{tab:wm-disambiguation-ch1}
+  \centering
+  \footnotesize
+  \renewcommand{\arraystretch}{1.2} % 稍微增加行高，避免文字上下太挤
+  \begin{tabular}{@{} 
+    >{\raggedright\arraybackslash}p{0.15\textwidth} % 用法
+    >{\raggedright\arraybackslash}p{0.16\textwidth} % 核心问题
+    >{\raggedright\arraybackslash}p{0.33\textwidth} % 核心作用与局限
+    >{\raggedright\arraybackslash}p{0.15\textwidth} % 典型评估
+    >{\centering\arraybackslash}p{0.10\textwidth}   % 本书章节
+  @{}}
+  \toprule
+  \textbf{用法} & \textbf{核心问题} & \textbf{核心作用与局限} & \textbf{典型评估} & \textbf{章节} \\
+  \midrule
+  认知科学“心智模型” & 人类如何用内部模型模拟可能世界 & \textbf{纯心理模拟}。不产生具体的机器指令。 & 行为实验、神经科学 & 1.4 \\
+  RL 环境模型 / 基于模型的 RL & 学 \(p(s'\mid s,a)\) 以支持规划 & \textbf{学习动作条件转移与奖励}。动作由外部规划器或想象中训练的策略输出。 & 回报、样本效率、闭环成功率 & 2、4 \\
+  视频生成“世界模拟器” & 生成视觉上合理的未来视频 & \textbf{多数只生成未来画面，可以没有动作输入}。Genie 一类接受动作并逐步生成，通常仍不直接输出物理控制量。 & FVD、物理一致性、人类偏好 & 5 \\
+  机器人 WAM / 驾驶 WAIM & 联合预测未来，并与动作闭环 & \textbf{WAM 既预测未来画面，又直接输出底层动作}。驾驶 WAIM 则是预测约束动作，更新后的动作再回写下一轮预测，不是 WAM 的别名。 & 闭环成功率、动作-状态一致性、交互诊断 & 10、11 \\
+  3D/4D 几何世界模型 & 维护显式三维/四维场景状态 & \textbf{输出空间几何状态}。本身不输出动作，需要外接规划器来决策。 & 几何一致性、4D Chamfer、世界线误差 & 8 \\
+  语言世界模型 & 用语言模型模拟环境与智能体 & \textbf{输出文本或语义规划}。适合高层任务分解，不直接输出底层动作。 & 语义一致性、规划成功率 & 1.9、3 \\
+  数字孪生 / 仿真器 & 对真实系统做高保真镜像 & \textbf{作为测试环境}。它能接受动作并模拟反应，但不自带智能体策略。 & 保真度、Sim2Real 差距 & 11、13 \\
+  \bottomrule
+  \end{tabular}
+  \begin{flushleft}
+  \footnotesize 注：区分这几类用法，看状态表示在什么空间、动力学是否以动作为条件、预测结果是否进入规划或策略更新。直接输出低层控制指令只是 WAM/VLA 的特征，不是世界模型的定义。
+  \end{flushleft}
+\end{table}
+
+\subsection{五个常见误解与概念辨析}
+\label{sec:wm-misconceptions-ch1}
+
+明确“不是什么”与明确“是什么”同样重要。表~\ref{tab:wm-not-ch1} 列出五个常见误解，表~\ref{tab:concepts-ch1} 进一步辨析世界模型与相邻概念。
+
+\begin{table}[htbp]
+  \caption{世界模型不是什么：五个常见误解}
+  \label{tab:wm-not-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.22\textwidth}p{0.32\textwidth}p{0.36\textwidth}}
+  \toprule
+  \textbf{误解} & \textbf{为什么不对} & \textbf{正确理解} \\
+  \midrule
+  世界模型 = 视频生成 & 视频生成可以没有动作接口，也不保证动作因果响应 & 视频生成是生成式世界模型的一条路线，不是全书定义；决策型世界模型需要动作条件与闭环接口 \\
+  世界模型 = 仿真器 & 仿真器多由手工规则或物理引擎构建，世界模型通常从数据学习 & 仿真器可作为数据源或先验，世界模型强调从数据中学习动力学 \\
+  世界模型 = 数字孪生 & 数字孪生偏工程系统的高保真镜像，世界模型偏智能体决策 & 二者目标不同：前者重保真，后者重可决策 \\
+  世界模型 = 通用世界模拟器 & 通用世界模拟器尚未实现，当前模型多为专家模型 & 专家模型与通用模型将长期共存，见第13章路线图 \\
+  世界模型 = 单一预测模型 & 普通预测模型不强调动作、规划与反事实 & 世界模型强调动作条件、长时 rollout 与决策支持 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+  \caption{世界模型与相关概念的辨析}
+  \label{tab:concepts-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.18\textwidth}p{0.36\textwidth}p{0.36\textwidth}}
+  \toprule
+  \textbf{概念} & \textbf{核心含义} & \textbf{与世界模型的关系} \\
+  \midrule
+  预测模型 & 从输入预测输出，如分类、回归、时序预测 & 世界模型是预测模型的一种，但强调状态、动作与长时滚动 \\
+  仿真器 & 手工设计的物理或规则引擎 & 世界模型通常从数据中学习，仿真器可作为数据源或先验 \\
+  数字孪生 & 对真实系统的实时高保真镜像 & 数字孪生偏工程系统，世界模型偏智能体决策 \\
+  生成模型 & 学习数据分布并生成样本 & 视频生成世界模型是生成模型的一种，但世界模型还强调动作条件与决策 \\
+  基于模型的 RL & 用学习到的模型辅助策略学习 & 世界模型是基于模型的 RL 的核心组件之一 \\
+  MPC & 在线优化有限时域动作序列 & MPC 可使用世界模型进行滚动预测与规划 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\FloatBarrier
+\subsection{本书主线定义与符号约定}
+\label{sec:wm-mainline-ch1}
+
+在七类用法与五个误解之后，给出本书主线的定义。它不是要否认其他用法，而是要明确本书后续章节讨论的是哪一类。
+
+\begin{definition}[本书主线的世界模型] \label{def:wm-mainline-ch1}
+本书主线的世界模型，指\textbf{学习一个环境状态表示与动力学模型，并利用它在内部预测动作后果、支持规划或决策}的模型。它至少包含三个要素：状态表示（潜态或显式状态）、动作条件动力学、以及服务于规划/决策的接口。视频生成、3D/4D 几何、语言世界模型等作为并列或对照路线讨论，不以其中任一替代本书主线定义。
+\end{definition}
+
+本书统一使用如下符号：\(o_t\) 为观测，\(s_t\) 为环境隐状态，\(z_t\) 为潜在状态，\(a_t\) 为动作，\(r_t\) 为奖励，\(\mathcal{W}\) 为世界模型算子。WAM 指 World Action Model，WAIM 指 World-Action Interactive Model，二者在第10、11章展开。本书不默认读者已掌握随机最优控制、粒子滤波或因果推断；第2章提供最小数学基础，粒子滤波、变分自由能、HJB 方程等超出本书范围，需要时请查阅随机最优控制与概率图模型教材。读者若只关心架构，可先读第1、2、3、4、6、13章；若关心机器人落地，应补第8、10、11章。
+
+
+\section{为什么需要世界模型：直接策略学习的局限与五类动机}
+\label{sec:why-wm-ch1}
+
+第1.1节给了定义，第1.2节划了边界。但还有一个更根本的问题没有回答：\textbf{为什么不直接学一个策略 \(\pi(a\mid o)\)，而要学世界模型？} 直接策略学习在数据充足、任务单一、试错安全的场景中非常有效；但在数据昂贵、奖励稀疏、试错危险、需要反事实推理的场景中，它会遇到结构性局限。表~\ref{tab:why-wm-ch1} 把五类动机集中列出。
+
+\begin{table}[htbp]
+  \caption{为什么不直接学策略：五类动机与世界模型的缓解方式}
+  \label{tab:why-wm-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.13\textwidth}p{0.28\textwidth}p{0.30\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{动机} & \textbf{直接策略学习的问题} & \textbf{世界模型如何缓解} & \textbf{代表章节} \\
+  \midrule
+  数据效率 & 真实交互昂贵，策略梯度/RL 需要大量试错 & 在模型内部 rollout，用想象轨迹训练策略 & 第4、10章 \\
+  执行前规划 & 反应式策略难以在行动前比较不同动作的后果 & 用模型预测候选动作后果，再做规划 & 第2、4、10章 \\
+  反事实推理 & 策略只学“看到什么做什么”，不回答“如果做别的会怎样” & 模型可做动作条件反事实预测 & 第2、11章 \\
+  想象试错 & 真实试错有安全风险，稀疏奖励难探索 & 在模型中安全试错，生成稀有事件 & 第10、11、13章 \\
+  稀疏奖励 & 无模型 RL 在稀疏奖励下探索极慢 & 模型预测中间状态，提供稠密想象信号 & 第4、10章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+但世界模型不是免费午餐：它引入\textbf{模型偏差}。如果学习模型 \(\hat T\) 与真实动力学 \(T\) 有偏差，策略在 \(\hat T\) 下优化得越好，在真实 \(T\) 下可能越差，这就是“模型利用”。第2章将给出误差传播与模型偏差的形式化描述；第4章讨论 Dreamer 中的模型利用与缓解；第13章将长时误差累积列为四项核心挑战之一，其直接原因是模型偏差。读者应从一开始就记住：\textbf{世界模型的价值与风险同源，它用模型替代真实交互，因此必须同时评估预测精度与决策效用}。
+
+
+\section{从认知科学到人工智能：心智模型与预测编码}
+\label{sec:cognitive-origins-ch1}
+
+第1.3节从工程动机出发说明“为什么需要世界模型”。本节回到思想源头：世界模型不是深度学习时代凭空出现的概念，它在认知科学中有几十年的研究传统。理解这一传统，有助于读者看清“世界模型要解决的核心问题”并不是“生成好看的视频”，而是“在行动之前于内部模拟后果”。
+
+\subsection{心智模型与预测编码}
+
+人类认知的一个核心特征在于，我们并非仅仅被动地接收感官信息，而是主动地构建关于外部世界的内部表征，并利用这些表征进行预测、规划和决策。Craik 在其1943年的著作《The Nature of Explanation》中首次系统阐述了这一观点。他认为，拥有一个能够模拟外部事件的“小规模模型”的有机体，能够“尝试各种替代方案，得出最佳方案，在实际情况发生之前作出反应，并利用过去事件的知识来应对现在和未来”\cite{craik1943nature}。
+
+这一思想在随后的几十年中得到了认知科学的系统发展。Johnson-Laird 在1983年出版的《Mental Models》中，将 Craik 的框架正式纳入认知科学的主流范式。他指出，人类推理并非依赖于形式逻辑规则，而是通过构建和操作关于可能世界的心理模型来完成的\cite{johnson1983mental}。
+
+20世纪90年代以来，预测编码（Predictive Coding）理论进一步深化了我们对心智模型运作机制的理解。这一理论认为，大脑是一个层次化的预测机器，不断地自上而下生成关于感官输入的预测，并通过自下而上的预测误差信号来更新其内部模型。
+
+综合这些研究，人类心智模型具有以下关键特征：
+
+\begin{itemize}
+  \item \textbf{预测性}：心智模型能够预测环境的变化，为决策提供依据。
+  \item \textbf{整合性}：心智模型将感官输入、过去经验和抽象推理整合为统一的“接下来可能发生什么”的判断。
+  \item \textbf{适应性}：当现实与预期不符时，心智模型会被修正。
+  \item \textbf{多尺度性}：心智模型能够在不同的时间和空间尺度上无缝运作。
+\end{itemize}
+
+这些认知科学发现为人工智能中的世界模型研究提供了重要的概念基础。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    node distance=0.5cm and 0.8cm,
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.2cm, minimum height=1cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    label/.style={font=\footnotesize, align=center, text=black!70}
+  ]
+    \node[box] (cog) at (0,0) {\textbf{认知科学}\\心智模型};
+    \node[box] (rl) at (4,0) {\textbf{强化学习}\\基于模型的RL};
+    \node[box] (gen) at (0,-2.5) {\textbf{生成模型}\\视频/图像生成};
+    \node[box] (rep) at (4,-2.5) {\textbf{表征学习}\\自监督学习};
+    \node[box, draw=second, fill=second!15, minimum width=2.5cm] (wm) at (2,-1.25)
+      {\textbf{世界模型}};
+    \foreach \n in {cog, rl, gen, rep} {
+      \draw[arrow] (\n) -- (wm);
+    }
+    \node[label, above=0.1cm of cog] {概念基础};
+    \node[label, above=0.1cm of rl] {决策框架};
+    \node[label, below=0.1cm of gen] {生成技术};
+    \node[label, below=0.1cm of rep] {表征方法};
+  \end{tikzpicture}}
+  \caption{世界模型处于认知科学、强化学习、生成模型与表征学习的交叉地带。}
+  \label{fig:wm-intersection}
+\end{figure}
+
+\subsection{从认知到计算的范式迁移}
+
+将心智模型的思想从认知科学迁移到人工智能，经历了一个逐步清晰化的过程。早期人工智能研究中的框架系统、规划系统等都可以视为世界模型的雏形。1970年代，Minsky 提出的框架表示（Frame System）理论尝试用结构化的数据结构来表征典型情境。
+
+然而，真正将世界模型确立为深度学习核心概念的是2018年 Ha 和 Schmidhuber 的工作。他们在论文中明确引用了 Forrester 关于心智模型的论述，并提出人工智能体同样可以从世界模型中获益\cite{ha2018world}。该工作将视觉控制拆解为视觉模块（V，VAE）、记忆模块（M，MDN-RNN）与控制器（C，单层线性模型）。CarRacing 的 C 在真实环境里用 CMA-ES 训练；只有 VizDoom Take Cover 是在 MDN-RNN 采样的梦境里训练后再迁回真实环境\cite{ha2018world}。
+
+这一范式迁移的关键突破在于：\textbf{世界模型不再仅仅是一个被动的知识表示，而是一个主动的、可训练的预测系统}。它能够从原始感知数据中学习紧凑的时空表征，并支持下游的决策任务。
+
+\begin{itemize}
+  \item \textbf{驾驶场景}：司机在变道之前，会在脑中模拟“如果我打转向灯并加速，左侧车道的车辆会如何反应”。
+  \item \textbf{棋类游戏}：若规则已知，搜索展开时用的是规则已经写好的状态转移，例如 AlphaGo 的规则引擎由当前盘面和落子直接得到下一盘面，并不学习这个转移；只有规则未知、下一步要从数据学习时，才需要本章所说的世界模型。
+\end{itemize}
+
+
+\section{世界模型能做什么：核心功能与两条分支}
+\label{sec:wm-functions-branches-ch1}
+
+第1.4节讲了世界模型的思想来源。本节回答一个更具体的问题：\textbf{世界模型在智能体中承担什么功能？} 功能决定了后续的架构选择，也决定了评估标准。世界模型的功能可以分为\textbf{两大基础功能}与\textbf{三类上层功能}；在此基础上，按“是否直接服务决策”还可以分成\textbf{两条分支}。本节把这些功能与两条分支放在一起说明。理解世界和预测未来是基础功能。两条分支的差别在于，预测结果是否进入规划或策略更新。潜态、像素和 JEPA 表征只决定预测发生在什么空间。
+
+\subsection{两大基础功能}
+\label{sec:wm-basic-functions-ch1}
+
+世界模型的第一个核心功能是构建对外部世界机制的内部表征。清华大学的 ACM Computing Surveys 综述将这一功能概括为“理解世界”（Understanding World）\cite{ding2025understanding}。这一功能对应的问题包括：环境中存在哪些实体？它们具有什么属性？实体之间存在什么关系？世界遵循什么规律？代表性工作包括隐式表示学习、世界知识学习和结构化表征学习。
+
+世界模型的第二个核心功能是预测未来状态以支持模拟、规划和决策。ACM 综述将这一功能概括为“预测未来”（Predicting Future）\cite{ding2025understanding}。根据预测发生的空间不同，这一功能下的方法可以分为三条主要技术路线：
+
+\begin{itemize}
+  \item \textbf{潜在动力学路线}：在紧凑的潜在状态空间中预测未来，代表工作是 Dreamer 系列\cite{hafner2020dreamer}；
+  \item \textbf{视频生成路线}：直接在像素或 Token 空间中生成未来观测，代表工作是 Sora\cite{openai2024sora}；
+  \item \textbf{联合嵌入预测路线}：在抽象表征空间中预测未来表征，代表工作是 JEPA 系列\cite{lecun2022path,assran2023ijepa,bardes2024vjepa}。
+\end{itemize}
+
+\begin{note}
+理解世界与预测未来这两大功能并非互斥。许多现代世界模型同时服务于理解和预测两个目的。理解世界为预测未来提供基础表征，预测未来的准确性又反过来验证理解世界的正确性。
+\end{note}
+
+\subsection{三类上层功能}
+\label{sec:wm-upper-functions-ch1}
+
+在基础功能之上，世界模型还可以承担三类上层功能：
+
+\begin{itemize}
+  \item \textbf{决策支持}：为策略提供想象轨迹、价值估计或动作后果评估，如 Dreamer、TD-MPC；
+  \item \textbf{交互生成}：根据用户或智能体的动作实时生成可交互的环境，如 Genie 系列、Matrix-Game；
+  \item \textbf{规划推理}：与 LLM 或符号推理器结合，进行高层任务分解、因果推理与长时规划，如 RAP\cite{rap2023}、CoEx\cite{kim2025coex}。
+\end{itemize}
+
+\begin{table}[htbp]
+  \caption{世界模型的功能层次}
+  \label{tab:functions-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.34\textwidth}p{0.42\textwidth}}
+  \toprule
+  \textbf{层次} & \textbf{功能} & \textbf{典型问题} \\
+  \midrule
+  基础功能 & 理解世界 & 有哪些实体？它们有什么关系？世界遵循什么规律？ \\
+  基础功能 & 预测未来 & 给定动作，下一步观测或状态是什么？ \\
+  上层功能 & 决策支持 & 哪个动作更好？如何降低真实交互成本？ \\
+  上层功能 & 交互生成 & 能否实时响应用户动作并生成一致环境？ \\
+  上层功能 & 规划推理 & 如何分解长时任务？如何评估反事实？ \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{两条分支与不可比的评估}
+\label{sec:wm-two-branches-ch1}
+
+从“是否直接服务决策”的角度，可以把世界模型分成两条更大的分支：\textbf{决策型世界模型}与\textbf{生成式世界模型}。这一划分与第1.5.1节的三条技术路线不是并列关系：三条路线回答“在什么空间预测”，两条分支回答“预测是否直接服务决策”。二者交叉，构成表~\ref{tab:two-branches-ch1} 的对比。
+
+\begin{table}[htbp]
+  \caption{决策型与生成式世界模型的两条分支}
+  \label{tab:two-branches-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.13\textwidth}p{0.24\textwidth}p{0.24\textwidth}p{0.24\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{决策型世界模型} & \textbf{生成式世界模型} & \textbf{能否直接比较} \\
+  \midrule
+  核心目标 & 支持规划、策略评估、闭环决策 & 生成视觉上合理的未来观测 & 否 \\
+  动作接口 & 必须有动作条件 \(a_t\) & 可有可无，常为文本/相机条件 & 否 \\
+  典型模型 & Dreamer、TD-MPC、WAM、Drive-OccWorld & Sora、Genie、GAIA-2、视频扩散 & 否 \\
+  主要评估 & 闭环成功率、策略排名、样本效率 & FVD、物理一致性、人类偏好 & 否 \\
+  证据阶梯 & L4--L7 & L0--L4 & 否 \\
+  本书章节 & 第2、4、10、11章 & 第5、8章 & — \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+表中的 L0--L7 是第13章的评测阶梯：L0 看画面是否合理，L4 看改变动作后未来是否跟着变，L5 看奖励、价值和结果是否保真，L6 看固定策略的评估与排序是否可靠，L7 看策略能否因此变好。两条分支的评估不可比，有三个结构性原因。第一，\textbf{预测空间不同}：决策型常在潜态或结构化空间预测，生成式在像素/Token 空间生成，FVD 与闭环成功率不在同一坐标系。第二，\textbf{动作接口不同}：生成式模型可能没有动作输入，无法测试“改变动作后未来是否因果变化”；决策型模型必须通过 L4 动作条件化测试。第三，\textbf{评估目标不同}：生成式追求“像与物理合理”，决策型追求“基于预测能做出好决策”。WorldArena 的系统评估已经揭示“高视觉质量不一定转化为强具身任务能力”\cite{shang2026worldarena}；World-in-World 进一步表明“以任务成功率而非视觉质量作为首要指标”是必要的\cite{zhang2026worldinworld}。因此，本书在后续章节会反复标注：\textbf{某项工作报告的是哪条分支、哪一级证据}。
+
+
+\section{如何定位世界模型：六轴分类框架}
+\label{sec:six-axes-ch1}
+
+第1.5节说明了世界模型能做什么、分成哪两条分支。但面对一篇具体论文，读者还需要一个可操作的定位工具：它属于哪一类、在哪些维度上有取舍。早期综述常将世界模型划分为“理解世界”与“预测未来”两大类\cite{ding2025understanding}。然而，随着语言世界模型、对象中心世界模型、符号世界模型、交互式世界模型和 World Action Model 的兴起，单一二分框架已不足以刻画当前研究全景。2025--2026 年的三篇综述并不共用同一套轴。《A Definition and Roadmap for World Models》（2026）\cite{definition2026} 按渲染器、模拟器、规划器，再加上表征基底来定位；《World Models: A Comprehensive Survey of Architectures, Methodologies, Reasoning Paradigms, and Applications》（2026）\cite{comprehensive2026} 按架构、方法、推理和应用来组织；《A Comprehensive Survey on World Models for Embodied AI》（2025）\cite{li2025embodiedsurvey} 则按功能（决策耦合或通用）、时间建模和空间表示来分类。本节综合这些工作，给出本书采用的六轴分类框架。
+
+\subsection{六个分类轴}
+\label{sec:six-axes-list-ch1}
+
+本书采用以下六个分类轴：\textbf{功能轴、表示轴、决策耦合轴、交互轴、时间轴和领域轴}。每个轴的核心区分维度、关键问题与典型取值如表~\ref{tab:six-axes-ch1} 所示。时间轴里的持续状态核，指相机移开后模型仍保持物体状态，定义见第5章。这一多轴框架将贯穿全书，帮助读者在快速扩张的文献中定位每一项工作的坐标。
+
+\begin{table}[htbp]
+  \caption{世界模型六轴分类框架}
+  \label{tab:six-axes-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.13\textwidth}p{0.24\textwidth}p{0.25\textwidth}p{0.28\textwidth}}
+  \toprule
+  \textbf{分类轴} & \textbf{核心区分维度} & \textbf{关键问题} & \textbf{典型取值} \\
+  \midrule
+  功能轴 & 模型承担的核心任务 & 模型主要用来做什么？ & 理解、预测、决策、交互、规划 \\
+  表示轴 & 潜在状态或显式状态的形式 & 状态如何表示？观测从哪些模态进入？ & 语言、视频、潜在空间、3D/4D、对象中心、符号与可执行代码、点云、占据栅格、多模态统一状态 \\
+  决策耦合轴 & 世界模型与策略的耦合方式 & 世界模型如何服务于决策？ & 模块化、顺序、统一、WAM、VLA \\
+  交互轴 & 智能体能否主动干预 & 智能体能否改变环境并得到反馈？ & 被动、可探索、可交互、实时交互 \\
+  时间轴 & 预测和记忆的时间跨度 & 能预测多远？如何记忆？ & 短时、长时滚动、持续状态核、记忆机制 \\
+  领域轴 & 主要应用领域 & 主要面向什么场景？ & 机器人、自动驾驶、GUI/Computer-Use、科学发现、社会与经济模拟 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{坐标示例与代表性方向}
+\label{sec:six-axes-examples-ch1}
+
+为便于读者使用该框架，表~\ref{tab:axis-examples-ch1} 给出若干代表性模型的粗略坐标。实际论文可能同时覆盖多个取值，这里只给出其最突出的特征。
+
+\begin{table}[htbp]
+  \caption{代表性世界模型的六轴坐标示例}
+  \label{tab:axis-examples-ch1}
+  \centering
+  \footnotesize
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{p{0.18\textwidth}p{0.11\textwidth}p{0.12\textwidth}p{0.13\textwidth}p{0.12\textwidth}p{0.12\textwidth}p{0.14\textwidth}}
+  \toprule
+  \textbf{模型} & \textbf{功能} & \textbf{表示} & \textbf{决策耦合} & \textbf{交互} & \textbf{时间} & \textbf{领域} \\
+  \midrule
+  Dreamer & 预测/决策 & 潜在空间 & 模块化 & 可探索 & 长时滚动 & 机器人/控制 \\
+  Sora & 预测/生成 & 视频/Token & 无 & 被动 & 短时 & 通用视频 \\
+  Genie 3 & 交互/生成 & 视频/Token & 顺序 & 实时交互 & 长时 & 游戏/通用 \\
+  JEPA & 理解/预测 & 抽象表征 & 模块化 & 被动 & 短时 & 视觉/具身 \\
+  Qwen-AgentWorld & 理解/规划 & 语言 & 统一 & 可交互 & 长时 & 通用智能体 \\
+  WAM（GR00T 2） & 决策/规划 & 多模态 & 统一 & 可交互 & 长时滚动 & 机器人 \\
+  Cosmos 3 & 理解/生成 & 全模态接口 & 统一 & 可交互 & 长时 & 通用/机器人/驾驶 \\
+  Code World Model & 生成/交互 & 可执行代码 & 顺序 & 可交互 & 长时 & 游戏/通用 \\
+  \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+基于上述六轴分类，当前世界模型研究可归纳为以下代表性方向：
+
+\begin{itemize}
+  \item \textbf{语言世界模型}：以 Qwen-AgentWorld\cite{qwen-agentworld2026}、WorldLLM\cite{worldllm2025}、Text2World\cite{text2world2025}、RAP\cite{rap2023} 为代表；LWM\cite{lwm2024} 是百万长度的视频与语言世界模型；CityBench\cite{citybench2024} 评估大语言模型完成城市任务的能力；
+  \item \textbf{视觉/视频世界模型}：以 Sora 2\cite{openai2025sora2}、Genie 3\cite{parker-holder2025genie3}、LingBot-World 2.0\cite{lingbot2026}、Matrix-Game 3.0\cite{matrixgame3-2026} 为代表；
+  \item \textbf{3D/4D 世界模型}：以 AETHER\cite{aether2025}、DynamicVerse\cite{wen2025dynamicverse}、HY-World 2.0\cite{hyworld2-2026} 为代表；
+  \item \textbf{潜在空间世界模型}：以 V-JEPA 2.1\cite{mur2026vjepa21}、DINO-WM\cite{zhou2024dinowm}、EB-JEPA\cite{terver2026ebjepa} 为代表；
+  \item \textbf{对象中心世界模型}：以 Latent Particle World Models\cite{daniel2026lpwm}、OC-STORM\cite{oc-storm2025}、SlotFormer\cite{slotformer2022} 为代表；
+  \item \textbf{符号与神经符号世界模型}：以 PoE-World\cite{poe-world2025}、One Life to Learn\cite{onelife2025}、Neuro-Symbolic World Models\cite{neuro-symbolic2023} 为代表；
+  \item \textbf{通用基础世界模型}：以 Cosmos 3\cite{cosmos3-2026}、Cosmos World Foundation Model\cite{cosmos2025}、PAN\cite{pan2025}、Genie 系列\cite{genie2024,genie2-2024,parker-holder2025genie3} 为代表；
+  \item \textbf{全模态输入与原生世界状态}：以 Cosmos 3\cite{cosmos3-2026}、Puffin-World\cite{puffinworld2026}、WorldLatent\cite{worldlatent2026}、Contact-WAM\cite{akbari2026contactwam} 为代表，讨论见第3章；
+  \item \textbf{代码世界模型}：以 Code World Model\cite{chen2026cwm}、Programmable World Model\cite{huang2026pwm}、WorldRuler\cite{zhai2026worldruler}、CoDeR\cite{fang2026coder}、AuraWorld\cite{zhao2026auraworld}、FastCWM\cite{wu2026fastcwm} 为代表，讨论见第9章；
+  \item \textbf{交互式世界模型}：以 ActWorld\cite{xiong2026actworld}、Oneira\cite{yang2026oneira}、\(\omega\)-EVA\cite{omega-eva2026}、ReWorld\cite{reworld2026} 为代表；
+  \item \textbf{World Action Model 与 VLA}：以 DreamZero\cite{ye2026dreamzero}、GR00T 2\cite{nvidia2026wam}、UWM\cite{uwm2025}、UVA\cite{li2025uva}、WorldVLA\cite{worldvla2025} 为代表；
+  \item \textbf{多智能体世界模型}：以 MAEAD 共享驾驶状态\cite{hu2026maead}、CoBel-World\cite{wang2025cobel}、Solaris\cite{savva2026solaris}、Prisma-World\cite{sun2026prismaworld}、CoWorld\cite{hu2026coworld} 为代表，讨论见第12章。
+\end{itemize}
+
+\subsection{本书章节与分类轴的对应}
+\label{sec:six-axes-book-mapping-ch1}
+
+本书的章节组织与上述六轴分类框架紧密对应。第3章对应表示轴上的输入模态：观测如何进入模型，状态定义在哪一层。模型单元第4--9章分别对应潜在状态、视频/Token、抽象表征、状态空间序列、3D/4D 几何，以及符号与可执行状态。系统单元第10--12章对应领域轴与交互轴：具身智能（第10章）、自动驾驶（第11章），以及多个决策者共享未来时的多智能体世界模型（第12章）。评测与部署单元第13章则综合讨论功能轴、交互轴、时间轴上的评测与部署问题。读者在阅读时可将每一章的内容映射到这一多轴框架中，形成对世界模型研究全景的结构化理解。
+
+
+\section{世界模型的核心权衡}
+\label{sec:wm-tradeoffs-ch1}
+
+第1.6节给出了定位框架。本节给出取舍框架：世界模型没有“全面最优”的架构，只有面向任务的权衡。表~\ref{tab:wm-tradeoffs-ch1} 列出七组贯穿全书的核心 trade-off。读者在阅读后续章节时，应反复问：\textbf{这项工作在哪个 trade-off 上选择了哪一侧？代价是什么？}
+
+\begin{table}[htbp]
+  \caption{世界模型的七组核心 trade-off}
+  \label{tab:wm-tradeoffs-ch1}
+  \centering
+  \footnotesize
+  \begin{tabular}{p{0.20\textwidth}p{0.24\textwidth}p{0.26\textwidth}p{0.14\textwidth}}
+  \toprule
+  \textbf{权衡} & \textbf{选前者} & \textbf{选后者} & \textbf{代表章节} \\
+  \midrule
+  长推演与一步精度 & 长推演支持规划，但误差累积 & 一步精度高，但不保证闭环 & 2、4、13 \\
+  表征容量与规划算力 & 大容量表征保留细节，但规划搜索贵 & 紧凑表征规划快，但可能丢信息 & 4、6 \\
+  离线数据规模与泛化 & 大数据覆盖广，但分布偏移仍可能 & 小数据泛化弱，但可控 & 10、13 \\
+  耦合与可审计 & 紧耦合性能好，但难审计 & 松耦合可审计，但接口损失 & 10 \\
+  保真与实时 & 高保真视觉好，但延迟高 & 实时性好，但保真度降 & 5、13 \\
+  生成式与决策式 & 生成式视觉强，但动作接口弱 & 决策式把动作接进闭环，视觉保真通常不是目标 & 5、10 \\
+  物理先验与泛化 & 强先验分布内稳，但可能束缚 & 弱先验在分布外较少受束缚，但数据不足时预测更容易违反物理规律 & 6、8 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+这张表不是“选边站”的清单，而是“读论文时提问”的清单。任何声称“全面优于”的工作，都应检查它是否在某个 trade-off 上付出了未报告的代价。第13章将把这张表扩展为“挑战—评测缺口—设计目标”的全景映射。
+\end{remark}
+
+
+\section{发展脉络：从心智模型到 WAM}
+\label{sec:wm-history-ch1}
+
+第1.7节给出了取舍框架。本节把这些框架放回时间轴：世界模型的发展历程可以划分为六个阶段，从20世纪40年代的认知科学萌芽，到2026年的交互式与 WAM 期，反映出这一领域从概念到技术、从专家到通用的演进脉络。图~\ref{fig:wm-history} 给出了总体演进时间线与各阶段的代表工作。
+
+\subsection{六阶段演进总览}
+\label{sec:wm-six-stages-ch1}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    every node/.style={font=\footnotesize},
+    stage/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                  fill=structurecolor!10, minimum width=2.2cm, minimum height=1.2cm,
+                  align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    label/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+    \draw[->, thick, structurecolor] (-0.5,0) -- (16.5,0);
+    \foreach \x/\year in {1.2/1943, 4.0/2018, 6.8/2020, 9.6/2023, 12.4/2025, 15.2/2026} {
+      \draw[thick, structurecolor] (\x,0) -- (\x,0.2);
+      \node[label, below] at (\x,-0.25) {\year};
+    }
+    \node[stage] (s1) at (1.2,1.6) {\textbf{萌芽期}\\1940--2017};
+    \node[stage] (s2) at (4.0,1.6) {\textbf{奠基期}\\2018--2019};
+    \node[stage] (s3) at (6.8,1.6) {\textbf{成长期}\\2020--2022};
+    \node[stage] (s4) at (9.6,1.6) {\textbf{突破期}\\2023--2024};
+    \node[stage, fill=second!15] (s5) at (12.4,1.6) {\textbf{推理与实时交互}\\2025};
+    \node[stage, fill=second!25] (s6) at (15.2,1.6) {\textbf{交互式/WAM}\\2026--};
+    \foreach \a/\b in {s1/s2, s2/s3, s3/s4, s4/s5, s5/s6} {
+      \draw[arrow] (\a) -- (\b);
+    }
+    \node[label, below=1.4cm of s1] {Craik 心智模型\\Minsky 框架系统};
+    \node[label, below=1.4cm of s2] {Ha \& Schmidhuber\\PlaNet / RSSM};
+    \node[label, below=1.4cm of s3] {Dreamer、DreamerV2\\TD-MPC};
+    \node[label, below=1.4cm of s4] {I-JEPA, V-JEPA\\DreamerV3、Sora, Genie 1};
+    \node[label, below=1.4cm of s5] {DreamerV4, Sora 2\\Genie 3, V-JEPA 2};
+    \node[label, below=1.4cm of s6] {LingBot-World 2.0\\GR00T 2, Cosmos 3\\代码世界模型};
+  \end{tikzpicture}}
+  \caption{世界模型的六阶段演进历程。}
+  \label{fig:wm-history}
+\end{figure}
+
+下面按阶段简要梳理各阶段的标志性工作与核心特征。
+
+\subsubsection*{萌芽期（1940--2017）：从心智模型到早期控制论}
+世界模型的思想根源可以追溯到更早的时期。1950年代的控制论和动态规划研究已经开始探索如何用数学模型来表征环境的动态变化。Minsky 的框架系统、Forrester 的系统动力学、以及早期基于模型的强化学习方法，都为后来世界模型的概念化奠定了思想基础。这一阶段的共同特征是：世界模型主要以符号化或手工设计的形式存在，尚未与深度学习的可训练表征结合。
+
+\subsubsection*{奠基期（2018--2019）：Ha \& Schmidhuber 与深度学习时代广为引用的可训练世界模型}
+真正让世界模型在深度学习时代获得广泛关注的是2018年 Ha 和 Schmidhuber 的论文。该工作提出了一个由三个组件构成的架构：视觉模块（V）、记忆模块（M）、控制器（C）\cite{ha2018world}。V 模块使用 VAE 将高维观测压缩为潜在向量，M 模块使用 MDN-RNN（LSTM + 混合密度网络）预测未来潜在状态，C 模块是一个单层线性控制器。CarRacing 在真实环境中用 CMA-ES 训练 C，VizDoom Take Cover 才在梦境中训练后迁移\cite{ha2018world}。2019年，PlaNet 进一步提出 RSSM，将潜在状态分解为确定性部分和随机性部分，并在潜在空间中使用 CEM 进行在线规划\cite{hafner2019planet}。
+
+\subsubsection*{成长期（2020--2022）：Dreamer 系列与 RSSM}
+2020 年，Hafner 等人提出 Dreamer，用可微分的 Actor-Critic 在想象轨迹上训练策略，替代了 PlaNet 在执行时的在线规划\cite{hafner2020dreamer}。DreamerV2 把连续的高斯潜变量换成离散的分类潜变量，并引入 KL 平衡\cite{hafner2021mastering}。2022 年，TD-MPC 把时序差分学习与模型预测控制结合起来\cite{hansen2022tdmpc}。
+
+\subsubsection*{突破期（2023--2024）：Sora 与 JEPA}
+2023 年预印本、2025 年发表于 Nature 的 DreamerV3，用 symlog 变换、two-hot 回归和回报归一化，让同一套超参数覆盖多个控制领域\cite{hafner2023mastering}。同年，I-JEPA 在图像上实现了 LeCun 于 2022 年提出的联合嵌入预测：在抽象表征空间里预测同一图像中被掩码目标块的表征，而不重建像素\cite{lecun2022path,assran2023ijepa}。2024 年，V-JEPA 把这一做法扩展到视频\cite{bardes2024vjepa}。2024 年 2 月，Sora 先把视频压进连续潜空间，再切成时空块进行生成，并把这条路线推到公众视野\cite{openai2024sora}。同月发布的 Genie 1 让生成环境可以交互，推理速度约每秒 1 帧\cite{genie2024}。GAIA-1 则把大规模生成式世界模型用于自动驾驶\cite{hu2023gaia1}。这一时期的共同特征是：世界模型的表示空间从单一潜在状态，扩展到视频、JEPA 表征和三维几何等多种形式。
+
+\subsubsection*{推理与实时交互期（2025）}
+2025 年以来，世界模型研究进入推理增强与实时交互的阶段。世界模型与大语言模型的结合继续加深\cite{comprehensive2026}。DreamerV4 在训练时不与环境交互，只使用离线数据，就完成了 Minecraft 钻石任务\cite{hafner2025dreamer}。OpenAI 的 VPT 此前已用离线数据做过 Minecraft 控制。Sora 在 2024 年的技术报告中已经自称为 world simulator，Sora 2 沿用这一说法，架构没有公开\cite{openai2024sora,openai2025sora2}。按 Google DeepMind 的研究预览，Genie 3 实现了 24 FPS、720p、一致性可持续约数分钟的实时导航\cite{parker-holder2025genie3}。世界动作模型在 2026 年成为更集中的前沿，见下一节。
+
+\subsubsection*{交互式与 WAM 期（2026--）}
+2026年，交互式世界模型和 World Action Model 成为最活跃的前沿。LingBot-World 2.0\cite{lingbot2026}、Matrix-Game 3.0\cite{matrixgame3-2026} 实现了实时交互；DreamZero\cite{ye2026dreamzero} 和 NVIDIA GR00T 2\cite{nvidia2026wam} 将 WAM 推向工业实现；Qwen-AgentWorld\cite{qwen-agentworld2026} 开启了原生语言世界模型；Cosmos 3\cite{cosmos3-2026} 展示了全模态世界模型。同一时期还出现了把世界演化交给可执行程序的代码世界模型，以及把共享状态、意图对齐和规范检查写进滚动过程的多智能体世界模型。这些工作多数仍是预印本，独立复现和闭环证据仍少。这一阶段的共同特征是：世界模型不再局限于单一表示或单一领域，而是向统一表征、跨具身泛化和实时交互方向演进。
+
+此外，通用推理模型也开始用于世界搭建与物理操作。2026 年 12 月 21 日，OpenAI 通过 Voyager 计划向受邀企业和研究机构开放 GPT-Ada\cite{openai2026voyager}。系统卡按推理模型说明其训练方式，并写明输入包括文本、图像、音频和视频，输出为文本；具体网络结构与完整训练细节尚未公开\cite{openai2026gptadasystem}。与本书相关的，是它已经展示的三类能力：用代码和引擎搭建可编辑的三维场景与游戏世界，在仿真和真机上控制机器人，以及完成工程设计与可制造性检查。Blender 拉力赛车场景和 Mazda 风阻仿真是 Voyager 候选模型的演示。这些结果目前多为公司自报，模型仍处于邀请制预览。后文把 GPT-Ada 作为产品侧背景，并按状态维护、动作接口和闭环证据来判断它。
+
+\subsection{关键结论的共识、争议与时效}
+\label{sec:wm-consensus-ch1}
+
+六阶段总览容易给人“一路进步”的印象。但哪些结论是共识、哪些仍有争议、哪些只是时效性判断，需要单独标注。表~\ref{tab:wm-consensus-ch1} 给出关键结论的状态。
+
+\begin{table}[htbp]
+  \caption{世界模型关键结论的共识、争议与时效标注}
+  \label{tab:wm-consensus-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.30\textwidth}p{0.10\textwidth}p{0.34\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{结论} & \textbf{状态} & \textbf{说明} & \textbf{章节} \\
+  \midrule
+  世界模型的核心价值是支持决策而非仅生成观测 & 共识 & 生成式路线也需补动作接口才能闭环 & 第1、5、10章 \\
+  潜态动力学比像素直接预测更适合控制 & 争议 & 取决于任务、数据与动作接口；视频生成在视觉任务上更强 & 第4--6章 \\
+  模型偏差与模型利用是核心瓶颈 & 共识 & 误差会在 rollout 中放大，策略可能利用模型误差 & 第2、4、13章 \\
+  高视觉质量不等于闭环任务成功 & 共识 & WorldArena 等系统评估支持 & 第5、13章 \\
+  通用世界模型尚未实现，专家模型将长期共存 & 共识 & 跨具身、跨尺度、持续状态核仍未解决 & 第13章 \\
+  某 2026 模型为“当前 SOTA” & 时效 & 榜单与协议随时间变化 & 各章 \\
+  全模态接口已经等于可维护的统一世界状态 & 争议 & 能接收多种模态，不等于这些模态已被写成可继续预测的状态 & 第3章 \\
+  代码世界模型可以替代视频生成 & 争议 & 规则一致性与状态持久性更可检查，开放域视觉保真仍依赖渲染层 & 第5、9章 \\
+  多智能体共享状态已有统一真实部署基准 & 时效 & 现有证据集中在仿真与离线协议 & 第11、12、13章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\section{世界模型与 LLM 的融合趋势}
+\label{sec:wm-llm-fusion-ch1}
+
+第1.8节梳理了世界模型自身的发展脉络。2025--2026年，另一条线索同样重要：世界模型与大型语言模型（LLM）的融合。这一融合是当前最活跃的研究前沿之一。本节先给出三条路径的概览，具体机制在本节后续路径、第3章和第6章（JEPA 与 LLM 融合）中展开。语言世界模型放在第3章；第10章讨论使用语言指令的具身基础模型。
+
+\subsubsection*{路径一：语言世界模型。}
+语言世界模型将语言模型本身作为世界模型，或利用语言模型提供常识与推理先验。代表性工作包括：Qwen-AgentWorld\cite{qwen-agentworld2026}，首个原生语言世界模型（35B-A3B 和 397B-A17B），通过长链思维推理在 7 个领域模拟智能体环境，训练数据超过 1000 万条交互轨迹；WorldLLM\cite{worldllm2025}，利用好奇心驱动的理论构建提升 LLM 的世界建模能力；Text2World\cite{text2world2025}，评估 LLM 生成符号世界模型能力的基准；RAP\cite{rap2023}，将 LLM 推理形式化为基于世界模型的规划；LWM\cite{lwm2024}，百万长度视频与语言世界模型。CityBench\cite{citybench2024} 评估大语言模型完成城市任务的能力，属于 LLM 城市任务基准。
+
+\subsubsection*{路径二：LLM 作为推理引擎。}
+LLM 可以作为世界模型的“推理引擎”，为世界模型提供高层任务分解、因果推理和常识约束。例如，CoEx\cite{kim2025coex} 提出层级化智能体架构，用 LLM 推理编排子目标；BiTAgent\cite{zhan2025bitagent} 提出 MLLM 与世界模型的双向耦合框架。此外，Policy and World Modeling Co-Training\cite{paw2026}、Masked Diffusion Language Models\cite{masked-diffusion2026}、World-Language-Action Model\cite{yang2026wla}、Grounded World Model\cite{li2026grounded} 也代表了这一方向的最新进展。
+
+路径二还有一种产品侧形态：通用推理模型直接编排代码、三维引擎和物理仿真，用来搭建可编辑场景并检查设计。OpenAI 展示了 GPT-Ada 在 Unreal Engine 中搭建的两款可玩三维游戏；公开页面还给出了 Unity、Unreal Engine 和 Blender 中的角色、动画与视觉效果示例，属于这一形态\cite{openai2026voyager,openai2026gptadagames}。路径一用文本维护环境状态；这一形态则调用外部引擎完成世界编写。它是否构成世界模型，取决于它是否维护可继续预测的状态，以及动作之后的未来是否可检查。
+
+\subsubsection*{路径三：世界模型作为 LLM 的“想象引擎”。}
+世界模型可以为 LLM 提供物理世界的模拟能力，使 LLM 能够在“想象”中评估动作后果。MindJourney\cite{mindjourney2025} 利用世界模型进行测试时空间推理扩展。这一方向与第10章中 VLA、WAM 的融合趋势密切相关：LLM 提供语义理解和任务规划，世界模型提供物理预测和动作后果评估，二者形成“推理—想象—行动”的闭环。
+
+
+\section{评测挑战与失败模式预览}
+\label{sec:eval-preview-ch1}
+
+第1.9节讨论了前沿融合。本节转向一个更务实的问题：\textbf{如何判断一个世界模型是否“好”？} 这个问题远比想象中困难。与图像分类有 ImageNet、语言模型有 GLUE 不同，世界模型没有一个被广泛接受的统一评测标准。更棘手的是，2026 年的研究表明，\textbf{高视觉质量并不一定转化为强具身任务能力}，存在显著的“感知-功能差距”\cite{shang2026worldarena}。本节先给出四类评测困难，再预览典型失败模式；完整的评测框架留给第13章。
+
+\subsection{四类评测困难}
+\label{sec:eval-difficulties-ch1}
+
+综合近年来的研究，世界模型评测至少面临四类困难：
+
+\begin{itemize}
+  \item \textbf{标准缺失}：缺少统一的数据集、指标和评估协议，不同研究的结果难以直接比较；
+  \item \textbf{感知-功能差距}：视觉质量高的模型不一定在闭环决策中表现好；
+  \item \textbf{开环-闭环鸿沟}：开环预测精度不保证闭环任务成功率；
+  \item \textbf{评估目标多义}：不同研究评估的是生成结果本身像不像、准不准，还是基于预测能不能做成任务，目标并不统一。
+\end{itemize}
+
+针对上述困难，本书对世界模型评测采取“分层、分场景、分目标”的立场：评测不是单一分数，而是一个从视觉合理性到闭环决策效用的阶梯；评测不是一次性静态测试，而是开环与闭环、固定策略与优化诱导的联合考察。第13章将系统展开这一立场，提出并讨论 L0--L7 评测阶梯、五维评测框架以及闭环评测方法论，并统一介绍 WorldModelBench、WorldArena、World-in-World、WRBench、Physics-IQ、4DWorldBench 等代表性基准。
+
+\subsection{典型失败模式}
+\label{sec:failures-preview-ch1}
+
+在进入全书结构之前，先预览世界模型的典型失败模式。表~\ref{tab:wm-failures-preview-ch1} 列出失败模式、现象、诊断指标与首次详细讨论的章节。这张表不是“完备清单”，而是“阅读时带着的问题清单”。第13章将把它们统一到部署失败模式与监控信号中。
+
+\begin{table}[htbp]
+  \caption{世界模型的典型失败模式预览}
+  \label{tab:wm-failures-preview-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{失败模式} & \textbf{现象} & \textbf{诊断指标} & \textbf{首次展开} \\
+  \midrule
+  误差滚雪球 & 长 rollout 后画面模糊、轨迹漂移 & 多步误差增长率\newline\(\rho(H)=\dfrac{\mathcal{E}(2H)}{\mathcal{E}(H)}\) & 第2、4章 \\
+  幻觉/物理穿模 & 物体穿墙、凭空消失、违反重力 & 物理违规率、Physics-IQ 类指标 & 第5、8章 \\
+  分布外崩坏 & 新天气/新场景下预测突然失准 & OOD 测试集误差、置信度骤降 & 第10、11章 \\
+  模型利用 & 策略学会利用模型误差刷高分 & 想象成功率与真实成功率落差 & 第4、10章 \\
+  持续状态核缺失 & 相机移开后物体状态不一致 & 重访一致性、WRBench 类指标 & 第5、8、13章 \\
+  动作响应失效 & 动作改变但预测几乎不变 & 动作-状态互信息、反事实测试 & 第5、10章 \\
+  策略投机 & 虚拟环境中成功、真实环境失败 & 虚拟/真实排名相关性 & 第11、13章 \\
+  指标欺骗 & 优化 Chamfer 却导致规划错误 & 闭环成功率、碰撞率 & 第8、13章 \\
+  模态错位/缺失崩坏 & 时间戳或外参未对齐，或某一路传感器失效后状态失准 & 对齐扰动、模态消融、冲突样本 & 第3章 \\
+  规则失败/渲染偏离 & 程序后果不符合规则，或画面与程序状态不一致 & 规则一致性、状态持久性、代码渲染对齐 & 第9章 \\
+  共享状态分裂 & 多个智能体对同一事件给出不同后果 & 共享状态一致性、规范符合 & 第12、13章 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{note}
+这些失败模式的共同根源是\textbf{模型偏差}与\textbf{评估目标错位}。前者是“学到的动力学不等于真实动力学”，后者是“优化的指标不等于决策效用”。读者在后续章节遇到任何“SOTA”声明时，都应先问：它在哪个失败模式上做了诊断？它报告的指标是否覆盖了决策效用？
+\end{note}
+
+
+\section{全书结构与阅读指南}
+\label{sec:book-structure-ch1}
+
+第1.1--1.10节建立了概念、动机、功能、定位、权衡、历史与评测立场。本节回答最后一个问题：\textbf{全书按什么逻辑组织？读者应该怎么读？} 全书不是按论文时间线组织，而是按“问题—解决—新问题”的链条组织；章节顺序、阅读路径都服从这条链条。
+
+\subsection{全书问题链}
+\label{sec:problem-chain-ch1}
+
+图~\ref{fig:book-problem-chain-ch1} 给出全书问题链。读者可以把每一章看作链条上的一个节点：它解决上一节点遗留的痛点，同时暴露新的痛点。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    node distance=0.35cm,
+    problemstep/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                 fill=structurecolor!8, text width=11.5cm, minimum height=0.72cm,
+                 align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[problemstep] (s1) {直接策略学习数据昂贵、试错危险 $\Rightarrow$ 学环境模型，在模型中想象};
+    \node[problemstep, below=of s1] (s2) {观测来自多种传感器 $\Rightarrow$ 多模态对齐与统一世界状态，第3章};
+    \node[problemstep, below=of s2] (s3) {高维观测状态空间太大 $\Rightarrow$ 潜态表征（VAE/自监督），第4、6章};
+    \node[problemstep, below=of s3] (s4) {模型有偏差、长 rollout 误差累积 $\Rightarrow$ 短视规划、KL 平衡、重放修正，第2、4章};
+    \node[problemstep, below=of s4] (s5) {无动作视频数据多但缺动作标签 $\Rightarrow$ 生成式/潜在动作世界模型，第5章};
+    \node[problemstep, below=of s5] (s6) {生成式缺可控动作接口、缺 3D 一致性 $\Rightarrow$ 交互式、3D/4D 几何世界模型，第5、8章};
+    \node[problemstep, below=of s6] (s7) {画面难保持持久规则与可检查后果 $\Rightarrow$ 代码世界模型，第9章};
+    \node[problemstep, below=of s7] (s8) {长序列与真实机器人分布偏移 $\Rightarrow$ SSM、在线自适应、WAM，第7、10章};
+    \node[problemstep, below=of s8] (s9) {多个决策者共享同一个未来 $\Rightarrow$ 多智能体世界模型，第11、12章（驾驶中的共享状态见第11章）};
+    \node[problemstep, below=of s9] (s10) {跨具身、跨尺度、安全可审计 $\Rightarrow$ 通用世界模型路线图与治理，第13章};
+    \foreach \a/\b in {s1/s2,s2/s3,s3/s4,s4/s5,s5/s6,s6/s7,s7/s8,s8/s9,s9/s10} {
+      \draw[arrow] (\a) -- (\b);
+    }
+  \end{tikzpicture}}
+  \caption{{全书问题链：从直接策略学习到通用世界模型。每一章解决上一节点遗留的痛点，同时暴露新的痛点。}}
+  \label{fig:book-problem-chain-ch1}
+\end{figure}
+
+这条问题链解释了本书的章节顺序：第2章提供数学工具；第3章讲多模态输入与全模态世界模型；第4章讲潜态动力学；第5章讲视频生成；第6章讲 JEPA；第7章讲 SSM；第8章讲 3D/4D；第9章讲代码世界模型；第10章讲具身基础模型；第11章讲自动驾驶；第12章讲多智能体世界模型；第13章统一评测、部署与治理。读者不必按顺序阅读，但应知道每一章在链条上的位置。
+
+\subsection{章节结构}
+\label{sec:chapter-structure-ch1}
+
+本书共分四个单元、十三章，按照“基础—模型—系统—评测与部署”的逻辑组织。
+
+\textbf{基础单元（第1-3章）。} 第1章建立多轴分类框架与概念体系，第2章提供 POMDP、ELBO、变分推断、信息论、规划与因果推理的数学基础，第3章讨论多模态输入如何进入统一世界状态。
+
+\textbf{模型单元（第4-9章）。} 第4章经典潜在状态世界模型（RSSM/Dreamer），第5章视频生成世界模型（Sora/Genie），第6章 JEPA 与表征空间预测，第7章状态空间模型（SSM/Mamba/RWKV），第8章 3D/4D 与几何世界模型，第9章代码世界模型。前五类架构并列构成世界模型的核心表示与建模谱系；第9章把选定的演化规则交给可执行程序，视觉生成退到渲染层。
+
+\textbf{系统单元（第10-12章）。} 第10章具身基础模型，第11章自动驾驶世界模型，第12章多智能体世界模型。WAM 是第10章中的一个主题。
+
+\textbf{评测与部署单元（第13章）。} 第13章统一讨论评测体系、闭环评测、测试时适应、高效推理、数据缩放定律、核心挑战、通用世界模型路线图与安全伦理。
+
+此外，本书在相关章节融入了语言世界模型、对象中心世界模型、符号与神经符号世界模型、交互式世界模型、GUI/Computer-Use Agents、科学发现与社会模拟等专题内容。
+
+\subsection{阅读路径}
+\label{sec:reading-paths-ch1}
+
+建议读者按章节顺序阅读；如时间有限，可先读第1、2、3、4、6、13章建立核心认识，再按兴趣选读第5、7、8、9、10、11、12章。图~\ref{fig:reading-path-ch1} 给出两条推荐路径。表~\ref{tab:audience-path-ch1} 给出不同受众的前置知识与阅读路径。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+              fill=structurecolor!10, minimum width=1.72cm, minimum height=0.78cm,
+              align=center, font=\scriptsize},
+  opt/.style={rectangle, rounded corners, draw=second, thick,
+              fill=second!12, minimum width=1.72cm, minimum height=0.78cm,
+              align=center, font=\scriptsize},
+  arrow/.style={->, thick, structurecolor},
+  optarrow/.style={->, thick, second!85!black},
+  label/.style={font=\footnotesize, align=center, text=black!70}
+]
+  \node[box] (ch1) at (0,1.45) {第1章\\导论};
+  \node[box] (ch2) at (2.15,1.45) {第2章\\数学基础};
+  \node[box] (ch3) at (4.30,1.45) {第3章\\多模态};
+  \node[box] (ch4) at (6.45,1.45) {第4章\\潜在状态};
+  \node[box] (ch6) at (8.60,1.45) {第6章\\JEPA};
+  \node[box] (ch13) at (10.75,1.45) {第13章\\评测};
+  \draw[arrow] (ch1) -- (ch2);
+  \draw[arrow] (ch2) -- (ch3);
+  \draw[arrow] (ch3) -- (ch4);
+  \draw[arrow] (ch4) -- (ch6);
+  \draw[arrow] (ch6) -- (ch13);
+  \node[label, above=0.10cm of ch3] {核心路径};
+
+  \node[opt] (ch5) at (0,-1.25) {第5章\\视频生成};
+  \node[opt] (ch7) at (2.15,-1.25) {第7章\\SSM};
+  \node[opt] (ch8) at (4.30,-1.25) {第8章\\3D/4D};
+  \node[opt] (ch9) at (6.45,-1.25) {第9章\\代码世界};
+  \node[opt] (ch10) at (8.60,-1.25) {第10章\\具身智能};
+  \node[opt] (ch11) at (10.75,-1.25) {第11章\\自动驾驶};
+  \node[opt] (ch12) at (12.90,-1.25) {第12章\\多智能体};
+  \draw[optarrow] (ch5) -- (ch7);
+  \draw[optarrow] (ch7) -- (ch8);
+  \draw[optarrow] (ch8) -- (ch9);
+  \draw[optarrow] (ch9) -- (ch10);
+  \draw[optarrow] (ch10) -- (ch11);
+  \draw[optarrow] (ch11) -- (ch12);
+  \node[label, below=0.10cm of ch8] {选读路径};
+
+  \draw[optarrow, dashed] (ch13.south) -- ++(0,-0.48) -|
+    node[pos=0.55, above=2pt, font=\scriptsize, fill=white, inner sep=1pt, text=second!80!black] {读完核心后按兴趣进入} (ch5.north);
+\end{tikzpicture}}
+  \caption{推荐阅读路径。先沿核心路径读完第1、2、3、4、6、13章，再按兴趣进入选读路径，依次读第5、7、8、9、10、11、12章。}
+  \label{fig:reading-path-ch1}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{不同受众的前置知识与阅读路径}
+  \label{tab:audience-path-ch1}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.30\textwidth}p{0.40\textwidth}}
+  \toprule
+  \textbf{受众} & \textbf{建议前置知识} & \textbf{推荐路径} \\
+  \midrule
+  本科生入门 & 概率、线性代数、基础 RL & 第1、2、3、4章、第13章前四节 \\
+  硕博科研入门 & 概率图模型、变分推断、RL & 第1--8章、第13章，按方向选第9--12章 \\
+  机器人工程从业者 & 控制基础、ROS、模仿学习 & 第1、2、3、4、8、9、10、11、12、13章 \\
+  认知科学交叉读者 & 认知科学、心理学实验 & 第1.4节、第1.5节、第6、12、13章，技术细节可跳过 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{数学前置自测清单。} 若读者不确定是否具备第2章所需基础，可用以下五问自测：能否写出贝叶斯公式并解释先验/似然/后验？能否写出 MDP 五元组并说明马尔可夫性？能否从对数边缘似然推导 ELBO？能否解释 KL 散度非负性？能否描述 MPC 的滚动时域流程？若有三问以上不确定，建议先读第2章；若只有一两问不确定，可边读边补。
+
+\vspace{\baselineskip}
+\begin{remark}
+本书的配套代码和资源列表维护在 GitHub 仓库中，读者可以访问链接（\url{https://github.com/sun254667/awesome-world-models}）获取最新的论文、代码和数据集链接。每章末尾提供了习题，帮助读者巩固核心概念。
+\end{remark}
+
+
+\section{本章小结}
+\label{sec:summary-ch1}
+
+本章为全书建立了概念地图，并先完成了两件划界工作：\textbf{先定义，再区分用法}。我们先给出世界模型的直观定义与形式化轮廓：世界模型通常由动力学先验、滤波后验和解码器三个分布刻画，并可纳入 POMDP 框架；进一步给出四组件统一图（表征、动力学、奖励/终止、规划器）与“预测 vs 想象”的区分。在此基础上，再列出七类常见用法与五个常见误解，明确本书主线是\textbf{服务于规划与决策的环境动力学模型}。
+
+在动机与来源部分，我们说明为什么不直接学策略，给出数据效率、执行前规划、反事实推理、想象试错、稀疏奖励五类动机，并提醒世界模型引入模型偏差。随后从认知科学出发，介绍了 Craik 的心智模型、Johnson-Laird 的心理模型理论以及预测编码思想，说明世界模型的思想根源。
+
+在功能与定位部分，我们把“能做什么”与“分成哪两条分支”放在一起讲：两大基础功能（理解世界、预测未来）与三类上层功能（决策支持、交互生成、规划推理）；在此之上区分决策型与生成式两条分支，说明二者在目标、动作接口、评估指标上不可直接比较。随后提出贯穿全书的六轴分类框架：功能轴、表示轴、决策耦合轴、交互轴、时间轴和领域轴，并给出若干代表性模型的坐标示例；列出七组核心 trade-off，提醒读者任何“全面最优”声明都应检查未报告的代价。
+
+在历史与前沿部分，我们将世界模型的发展划分为萌芽、奠基、成长、突破、推理与实时交互、交互式与 WAM 六个阶段，并用表~\ref{tab:wm-consensus-ch1} 标注关键结论的共识、争议与时效。我们概览了世界模型与 LLM 融合的三条路径，说明了本书的评测立场，并预览了典型失败模式。最后，我们给出全书问题链、章节结构与阅读路径。
+
+\textbf{本章遗留问题与第2章任务。} 本章反复提到“模型偏差”“误差传播”“动作条件”“反事实”，但只给了直觉。第2章将把这些直觉形式化：POMDP 与信念状态、ELBO 与变分推断、信息论与表征、MPC 与规划、因果与干预、策略优化。读完第2章，读者应能写出世界模型的训练目标，并解释为什么“预测得准不等于决策得好”。
+
+请读者在进入后续章节时，始终带着三个问题：第一，这项工作在六轴框架中处于什么位置？第二，它属于决策型还是生成式分支，报告的是哪一级证据？第三，它在哪一组 trade-off 上选择了哪一侧，代价是什么？
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 请简述世界模型的定义，并说明其与普通预测模型的核心区别。世界模型的形式化轮廓中包含了哪三个关键分布？
+  \item[\textbf{[基础]}] 请用表~\ref{tab:wm-disambiguation-ch1} 的框架，区分认知科学心智模型、RL 环境模型、视频生成世界模拟器与机器人 WAM。为什么说它们不能直接比较？
+  \item[\textbf{[基础]}] 世界模型承担的两大基础功能是什么？各举一个代表性方法，并说明它们在预测空间上的选择有何不同。
+  \item[\textbf{[基础]}] 请列举多轴分类框架中的六个轴，并说明每个轴的核心区分维度与关键问题。
+  \item[\textbf{[基础]}] 为什么说 POMDP 是理解世界模型的理论基础？请用 POMDP 的框架描述一个简单的世界模型应用场景。
+  \item[\textbf{[基础]}] 请比较 Ha \& Schmidhuber 的原始世界模型与 Dreamer 系列在架构设计上的主要差异，并说明 RSSM 相比原始 MDN-RNN 的改进之处。
+  \item[\textbf{[基础]}] 请用驾驶场景说明世界模型的作用；再用棋类例子说明：规则已知时，搜索依赖的是给定转移，而不是学得的世界模型。
+  \item[\textbf{[基础]}] 请简述世界模型与 LLM 融合的三种主要方式，并各举一个代表工作。
+  \item[\textbf{[基础]}] 语言世界模型与传统视觉世界模型有何本质区别？请举例说明。
+  \item[\textbf{[思辨]}] 请从表~\ref{tab:wm-tradeoffs-ch1} 中任选三组 trade-off，分析一个你熟悉的世界模型在每组上选择了哪一侧、代价是什么。
+  \item[\textbf{[思辨]}] 为什么说“预测得准不等于决策得好”？请从开环评测与闭环评测差异的角度分析，并结合表~\ref{tab:wm-failures-preview-ch1} 中的至少两类失败模式说明。
+  \item[\textbf{[思辨]}] 查阅文献，总结“视频生成等于世界建模”这一观点的支持和反对论据，并给出你自己的判断。请明确你讨论的是哪条分支、哪一级证据。
+  \item[\textbf{[实现]}] 请用一个小规模潜态动力学模型（如一维状态、线性动力学加噪声），比较一步预测误差与 10 步 rollout 误差。观察误差如何随 rollout 长度增长，并解释这与“模型偏差”的关系。
+  \item[\textbf{[实现]}] 设计一个实验，区分“模型记住了视频”与“模型学到了动力学”。提示：改变动作、改变初始状态、做反事实测试，观察预测是否发生因果上正确的变化。
+  \item[\textbf{[思辨]}] 请选择一篇世界模型论文，使用本章的六轴分类框架标注其坐标，说明它属于决策型还是生成式分支、报告到 L 几，并指出它在哪一组 trade-off 上付出了代价。
+\end{problemset}
+
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

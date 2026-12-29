@@ -1,0 +1,1193 @@
+% 第6章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{JEPA 与表征空间预测}
+\label{ch:jepa}
+\begin{refsection}
+
+\begin{introduction}
+  \item JEPA 范式：从重建到表征预测，及其线性可识别性理论基础
+  \item 图像与视频 JEPA：掩码预测、坍塌预防（SIGReg/VISReg）与极简视频预训练
+  \item 规模化 JEPA：V-JEPA 2 系列、LeWorldModel 与驾驶规划加速
+  \item 动作条件 JEPA 的规划：目标条件、值引导、层次化（H-JEPA）与物理约束（LeHami）
+  \item 变分 JEPA（Variational JEPA）与贝叶斯滤波
+  \item JEPA 的扩展：物体中心（C-JEPA）、多模态融合、梯度规划与开源工具
+  \item JEPA 的边界：外部关系与评测视角
+  \item 生成式与预测式路线对比及 JEPA 的局限
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{概念与形式化}：写出标准 JEPA 与动作条件 JEPA 的能量函数，理解 LeJEPA 线性可识别性定理的条件与结论，并能说明 C-JEPA（物体中心）与 LeHami（物理约束）如何扩展标准 JEPA；
+  \item \textbf{实现与训练}：梳理坍塌预防机制的演进路线（EMA \(\to\) SIGReg \(\to\) VISReg \(\to\) RDMReg），说明 V-JEPA 2 的两阶段训练、V-JEPA 2.1 的密集特征学习，以及 LeWM 与 LeVJEPA 的极简端到端方案；
+  \item \textbf{规划与决策}：用统一框架区分目标条件、值引导、层次化（H-JEPA）、物理约束（LeHami）与决策对齐规划，并能定位 V-JEPA 2-AC、D-JEPA、H-JEPA 与 GRASP 的适用场景；
+  \item \textbf{持续学习与边界}：理解 AdaJEPA 如何通过测试时自适应使 JEPA 成为持续学习的智能体；说明变分 JEPA 如何将 JEPA 扩展到概率预测；
+  \item \textbf{批判性判断}：从预测空间、计算成本、物理泛化性和工程可扩展性等维度比较 JEPA 与生成式路线，深刻理解“预测得准不等于决策得好”在 JEPA 中的具体表现；
+  \item \textbf{偏差与诊断}：说明表征坍塌、假代理（Spurious Proxy）与动作条件缺失如何体现 JEPA 的模型偏差，并能给出诊断指标。
+\end{itemize}
+
+\vspace{0.5\baselineskip}
+第4章介绍了以 RSSM 和 Dreamer 为代表的经典潜在状态世界模型，其核心是在紧凑潜在空间中进行预测和决策，但表征学习依赖于观测重建。第5章介绍了以 Sora 和 Genie 为代表的视频生成世界模型，其直接在像素/Token 空间中生成未来观测，视觉保真度高但计算成本大、物理一致性弱。两条路线各有优劣：前者表征紧凑但受限于重建瓶颈，后者视觉丰富但缺乏抽象性。
+
+2022 年，图灵奖得主 Yann LeCun 在立场论文《A Path Towards Autonomous Machine Intelligence》中提出了联合嵌入预测架构（Joint Embedding Predictive Architecture, JEPA），开辟了第三条技术路线\cite{lecun2022path}。JEPA 的核心思想是：\textbf{在抽象的表征空间中进行预测，既不重建像素，也不进行显式的 Token 预测}。
+
+2025--2026 年，LeCun 团队的工作为 JEPA 补上了五块关键拼图。第一，\textbf{理论基础}：论文证明，当潜变量独立、并按平稳加性噪声演化时，高斯是使线性可识别性成立的唯一分布\cite{klindt2026lejepa}。VISReg 由 Haiyu Wu、Randall Balestriero 和 Morgan Levine 提出，用来处理正则化在坍塌状态下的梯度消失问题\cite{visreg2026}。第二，\textbf{层次化规划}：H-JEPA 将单层规划扩展到多层级世界模型。论文报告，在 Visual AntMaze 上，三层结构把成功率从约 18\% 提高到约 73\%，所用规划算力也更少\cite{zhang2026hjepa}。第三，\textbf{工程极简}：LeWorldModel 与 LeVJEPA 证明了仅靠预测对齐与分布正则，无需 EMA 或停止梯度，即可在图像和视频领域端到端稳定训练 JEPA\cite{maes2026lewm,kuhn2026levjepa}。论文报告的算力下降一个数量级，针对的是 LeVJEPA。LeWorldModel 约 1500 万参数，在一张 NVIDIA L40S 上数小时完成训练和规划，规划最多快 48 倍。第四，\textbf{物理约束}：LeHami 将辛 Hamiltonian 动力学嵌入 JEPA 潜空间，预测器用辛积分推进潜状态，每一步保持辛结构和相空间体积。对守恒系统，能量误差有界；学到的哈密顿量可以不同于真实物理能量\cite{yalovetzky2026lehami}。第五，\textbf{持续学习}：AdaJEPA 在 MPC 闭环中引入测试时自适应，使世界模型在部署后能在线更新参数\cite{wang2026adajepa}。这些进展补上了理论、规划、训练、物理约束和持续适应几块内容，但适用条件仍受定理前提限制。
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：从表征预测到可行动的 JEPA}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+本章沿“思想—实现—规模化—规划—概率化—扩展—边界—对比”展开。第6.1节给出 JEPA 形式化，并介绍 LeJEPA 的线性可识别性定理。第6.2节介绍 I-JEPA、V-JEPA 的实现，梳理坍塌预防从 EMA 到 VISReg 的演进，并介绍极简视频预训练 LeVJEPA 与物体中心因果模型 C-JEPA。第6.3节介绍 V-JEPA 2 系列、LeWM、驾驶规划加速（AD-E2E-JEPA）与测试时自适应（AdaJEPA）。第6.4节建立规划统一框架，并介绍 H-JEPA、GRASP 与 LeHami。第6.5节介绍变分 JEPA。第6.6节梳理变体与工具。第6.7节厘清边界。第6.8节系统对比路线，讨论 JEPA 的工程简化优势及局限。第6.9节为本章小结。
+\end{tcolorbox}
+
+\textbf{本章定位与主线。} 按第1章的界定，本章讨论的是介于决策型与生成式之间的\textbf{预测式/表征预测分支}。它不追求第5章的高保真像素生成，也不像第4章那样在紧凑的潜态流形上通过重建来学习动力学，而是直接在抽象空间预测表征。按第2章的主线，JEPA 的模型偏差有独特的形态：最容易出现的是\textbf{表征坍塌}（Representation Collapse），即模型将所有输入映射为常数；其次是\textbf{假代理偏差}（Spurious Proxy），表征空间中的距离并不等于实际的决策代价（D-JEPA 的核心出发点）。本章将在 6.1、6.2、6.8 节反复呼应这两个主线，并在习题中给出具体的诊断实验。
+
+
+\section{JEPA 范式：从重建到表征预测}
+
+\subsection{从重建到预测：LeCun 的立场论文与动机}
+
+LeCun 在 2022 年的立场论文\cite{lecun2022path}中，从对当前 AI 发展路径的反思出发，提出了联合嵌入预测架构。他识别出 AI 必须解决的三个核心挑战：\textbf{如何主要通过观察学习表征世界}、\textbf{如何以与梯度学习兼容的方式进行推理和规划}、\textbf{如何在多个抽象层次和时间尺度上学习分层表征}。
+
+LeCun 指出，生成式模型（如 MAE、扩散模型）在像素空间重建观测，必须建模纹理、光照等对决策无关的干扰因素。这浪费了表征容量，也降低了学习效率。JEPA 的解决方案是：\textbf{在表征空间中进行预测，丢弃不可预测的细节，只保留对预测有用的抽象信息}。
+
+\textbf{为什么不重建像素？代价是什么？}
+重建像素的优势在于可以视觉化、可以直接计算 L2 重建误差，但代价是高昂的。第一，\textbf{计算代价}：生成高分辨率像素需要庞大的解码器或多次去噪，对于需要高频闭环控制的任务是致命的。第二，\textbf{目标错位}：重建目标要求模型记住每一个像素、每一缕光影；但决策往往只依赖物理结构（位置、速度、遮挡关系）。这种优化目标错位正是第2.3节“模型偏差”的一种体现。第三，\textbf{泛化脆弱}：基于像素的 L2 误差容易被背景纹理主导，导致模型对真正的物体交互不敏感。JEPA 丢弃像素，就是在主动放弃 L0-L1 的高保真生成，转而追求 L3-L4 的物理与动作语义预测。
+
+不过，这种“放弃重建”也引入了全新的风险：由于没有了重建误差兜底，表征很容易直接退化到常数（即\textbf{表征坍塌}）。如何从数学上保证表征不坍塌，并拥有良好的几何结构，是本章 6.1.3 节和 6.2.3 节的核心议题。
+
+\subsection{JEPA 的标准形式化与动作条件扩展}
+
+\begin{definition}[JEPA 的标准形式化] \label{def:jepa}
+JEPA 通过能量函数定义预测关系。给定输入 $x$ 和目标 $y$，JEPA 的能量函数为：
+\begin{equation}
+   \label{eq:jepa-energy}
+   E(x, y, z) = D\left( s_y, \, \mathrm{Pred}(s_x, z) \right),
+\end{equation}
+其中：
+\begin{itemize}
+  \item $s_x = \mathrm{Enc}_x(x)$：输入 $x$ 的编码表示；
+  \item $s_y = \mathrm{Enc}_y(y)$：目标 $y$ 的编码表示；
+  \item $\mathrm{Pred}(s_x, z)$：从输入表征到目标表征的预测函数，以潜在变量 $z$ 为条件；
+  \item $D(\cdot, \cdot)$：距离函数（能量），衡量预测表征与目标表征之间的差异；
+  \item $z$：捕获预测 $s_y$ 所需额外信息的潜在变量。
+\end{itemize}
+训练目标是最小化能量 $E$。从能量模型视角看，JEPA 使兼容表征对的能量低、不兼容表征对的能量高；预测误差只是能量函数的一种特例。
+\end{definition}
+
+\begin{definition}[动作条件 JEPA] \label{def:action-conditioned-jepa}
+在世界模型中，JEPA 最常用的扩展是动作条件 JEPA。给定当前观测 $o_t$、动作 $a_t$ 和下一观测 $o_{t+1}$，动作条件 JEPA 的能量函数为：
+\begin{equation}
+   \label{eq:action-conditioned-jepa}
+   E(o_t, a_t, o_{t+1}) = D\left( s_{t+1}, \, \mathrm{Pred}(s_t, a_t) \right),
+\end{equation}
+其中 $s_t = \mathrm{Enc}(o_t)$，$s_{t+1} = \mathrm{Enc}(o_{t+1})$ 通常由共享编码器或 EMA 目标编码器给出，$\mathrm{Pred}(s_t, a_t)$ 为动作条件预测器。{}{动作 $a_t$ 可以看作标准 JEPA 定义~\ref{def:jepa} 中潜在变量 $z$ 的特例}：当 $z$ 被指定为动作时，JEPA 就从“掩码/目标条件预测”转变为“动作条件世界模型”。V-JEPA 2-AC、D-JEPA、H-JEPA 以及第10章 WAM 中的动作条件预测，都是这一扩展的具体实例。
+\end{definition}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=3pt, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.2cm, minimum height=0.9cm,
+                align=center, font=\footnotesize},
+    pred_box/.style={rectangle, rounded corners=3pt, draw=second!80!black, thick,
+                     fill=second!15, minimum width=2.4cm, minimum height=0.9cm,
+                     align=center, font=\footnotesize},
+    state/.style={circle, draw=structurecolor!80, thick, fill=structurecolor!10,
+                  minimum size=1cm, align=center, font=\footnotesize},
+    arrow/.style={->, >=Stealth, thick, black!70},
+    dashed_arrow/.style={->, >=Stealth, thick, red!70, dashed},
+    label/.style={font=\scriptsize, align=center}
+  ]
+    \foreach \i in {0,1,2} {
+      \foreach \j in {0,1,2} {
+        \draw[gray!40, fill=white] (\i*0.4, 1.4+\j*0.4) rectangle ++(0.4, 0.4);
+      }
+    }
+    \draw[gray!40, fill=blue!30] (0.4, 1.4) rectangle ++(0.4, 0.4);
+    \draw[gray!40, fill=blue!30] (0, 1.8) rectangle ++(0.4, 0.4);
+    \draw[gray!40, fill=blue!30] (0.4, 1.8) rectangle ++(0.4, 0.4);
+    \node[font=\footnotesize] at (0.6, 0.9) {输入 \(x\)};
+
+    \foreach \i in {0,1,2} {
+      \foreach \j in {0,1,2} {
+        \draw[gray!40, fill=white] (\i*0.4, -1.8+\j*0.4) rectangle ++(0.4, 0.4);
+      }
+    }
+    \draw[gray!40, fill=orange!40] (0.8, -1.8) rectangle ++(0.4, 0.4);
+    \draw[gray!40, fill=orange!40] (0.4, -1.4) rectangle ++(0.4, 0.4);
+    \draw[gray!40, fill=orange!40] (0.8, -1.4) rectangle ++(0.4, 0.4);
+    \draw[gray!40, fill=orange!40] (0.8, -1.0) rectangle ++(0.4, 0.4);
+    \node[font=\footnotesize] at (0.6, -2.3) {目标 \(y\)};
+
+    \node[box] (enc_x) at (3.5, 2.0) {编码器\\\(\mathrm{Enc}_x\)};
+    \node[state] (sx) at (5.8, 2.0) {\(s_x\)};
+    \node[pred_box] (pred) at (8.2, 2.0) {预测器\\\(\mathrm{Pred}(s_x, z)\)};
+    \node[state, draw=second!80!black, fill=second!10] (sy_hat) at (10.5, 2.0) {\(\hat{s}_y\)};
+
+    \draw[arrow] (1.3, 2.0) -- (enc_x);
+    \draw[arrow] (enc_x) -- (sx);
+    \draw[arrow] (sx) -- (pred);
+    \draw[arrow] (pred) -- (sy_hat);
+
+    \node[box, fill=gray!10, draw=gray!60] (enc_y) at (3.5, -1.2) {目标编码器\\\(\mathrm{Enc}_y \text{ (EMA)}\)};
+    \node[state, draw=gray!60, fill=gray!10] (sy) at (5.8, -1.2) {\(s_y\)};
+
+    \draw[arrow] (1.3, -1.2) -- (enc_y);
+    \draw[arrow] (enc_y) -- (sy);
+
+    \node[font=\footnotesize, draw, circle, inner sep=2pt, thick, fill=white] (energy) at (12.5, 0.4) {\(E\)};
+    \draw[arrow] (sy_hat) -| (energy.north);
+    \draw[arrow] (sy) -| (energy.south);
+    \node[font=\scriptsize, text=red!80!black, anchor=west] at (12.8, 0.4) {能量 \(E = D(\hat{s}_y, s_y)\)};
+
+    \draw[dashed_arrow] (sy.south) -- ++(0, -0.8) node[below, font=\scriptsize, text=red!80!black] {停止梯度};
+    \draw[thick, red!70] (5.65, -1.9) -- (5.95, -2.2);
+    \draw[thick, red!70] (5.65, -2.2) -- (5.95, -1.9);
+  \end{tikzpicture}}
+  \caption{JEPA 的核心架构。输入 \(x\) 和目标 \(y\) 分别经编码器映射为表征 \(s_x\) 和 \(s_y\)。预测器从 \(s_x\) 预测目标表征 \(\hat{s}_y\)，训练目标是最小化预测表征与目标表征之间的能量 \(E\)。目标编码器的梯度被停止，使目标成为稳定的预测锚点，防止两个编码器共同坍塌到平凡解。}
+  \label{fig:jepa-architecture}
+\end{figure}
+
+\begin{remark}
+动作条件 JEPA 与标准 JEPA 的关系可以概括为：标准 JEPA 回答“给定可见部分，缺失部分应该是什么”；动作条件 JEPA 回答“给定当前状态和动作，下一状态应该是什么”。前者是表征学习的预训练目标，后者是世界模型与规划的基础。第6.4节的规划方法都建立在定义~\ref{def:action-conditioned-jepa} 之上。
+\end{remark}
+
+\subsection{LeJEPA 的线性可识别性定理}
+
+2026 年，Klindt、LeCun 和 Balestriero 发表了《When Does LeJEPA Learn a World Model?》，首次为 JEPA 提供了严格的表征可识别性理论保证\cite{klindt2026lejepa}。在此之前，JEPA 常被批评为一种“启发式”方法：虽然在实际任务中效果很好，但缺乏数学上关于“它是否真正学到了世界真实结构”的证明。
+
+\begin{definition}[线性可识别性] \label{def:linear-identifiability}
+设真实世界潜变量为 $z$，观测由未知非线性过程 $x = g(z)$ 生成。若学到的表征 $f(x)$ 与真实潜变量之间存在线性对应关系，即存在正交线性变换 $Q\in O(n)$ 使得 $f(g(z)) = Qz$，则称表征是\textbf{线性可识别}的。线性可识别性意味着表征没有“打乱”世界的真实自由度。一个将物体位置与颜色纠缠、将速度与纹理混合的表征，可能在窄任务上得分很高，但在世界变化时会失败\cite{klindt2026lejepa}。
+\end{definition}
+
+\begin{theorem}[LeJEPA 的线性可识别性] \label{thm:lejepa-identifiability}
+在\textbf{潜变量相互独立}、\textbf{服从高斯}、并按\textbf{平稳加性噪声}转移演化的世界类中，若用\textbf{对齐损失}（拉近正样本对）加上\textbf{各向同性高斯正则化}（SIGReg）训练 JEPA，则学到的表征线性可识别地还原真实潜变量。并且，\textbf{在该世界类中，高斯是唯一能使这一保证成立的潜变量分布}：若潜变量服从任何非高斯分布，线性可识别性不成立。近似情况下，分布偏离高斯时，可识别性误差随之逐渐增大\cite{klindt2026lejepa}。
+\end{theorem}
+
+这一定理的证明分为两步：正向方向基于谱分解，对齐损失严格惩罚每一阶非线性，使线性映射成为最优；反向方向排除了所有非高斯替代方案\cite{klindt2026lejepa}。在目标导向的机器人手臂控制实验中，基于高斯采样的 LeJEPA 规划效果与\textbf{已知真实状态}的理想情况在统计上无显著差异。
+
+\begin{remark}
+LeJEPA 的定理为对齐加 SIGReg 这一目标提供了理论支撑（第6.8.2节展开）。在生成式模型中，像素重建目标不保证潜空间还原世界的真实结构。在定理的前提成立时，LeJEPA 学到的表征与真实潜变量线性对应。但需注意：定理的前提是“潜变量相互独立、服从高斯且按平稳加性噪声演化”，现实世界是否满足这一前提，仍是开放问题。如果现实分布具有强烈的多模态特征（如多岔路口），高斯假设可能成为模型偏差的来源。
+\end{remark}
+
+\subsection{认知架构与 Mode-1/Mode-2}
+
+LeCun 的立场论文不仅提出了 JEPA，还构建了一个完整的认知架构蓝图\cite{lecun2022path}。该架构包含六个模块：
+\begin{itemize}
+  \item \textbf{配置器（Configurator）}：执行控制，为当前任务配置其他模块；
+  \item \textbf{感知（Perception）}：从传感器估计当前世界状态；
+  \item \textbf{世界模型（World Model）}：给定动作预测未来世界状态，是 JEPA 的核心组件；
+  \item \textbf{代价（Cost）}：计算标量“能量”衡量智能体的不适感；
+  \item \textbf{行动器（Actor）}：提出动作序列，通过世界模型优化；
+  \item \textbf{短期记忆（Short-term Memory）}：存储状态和代价，用于规划和评价器训练。
+\end{itemize}
+
+该架构支持两种操作模式，灵感来自 Kahneman 的“系统 1/系统 2”理论：
+\begin{itemize}
+  \item \textbf{Mode-1（反应式）}：感知 \(\to\) 策略 \(\to\) 动作，不涉及世界模型，快速、习惯性；
+  \item \textbf{Mode-2（审慎式）}：感知 \(\to\) 世界模型滚动 \(\to\) 代价评估 \(\to\) 动作优化，缓慢、费力。
+\end{itemize}
+
+一个关键洞察是：\textbf{Mode-2 的结果可以训练 Mode-1}。当审慎规划找到最优动作序列后，反应式策略模块被训练来逼近它，这是一种摊销推理（Amortized Inference）。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    module/.style={rectangle, rounded corners=3pt, draw=structurecolor, thick,
+                   fill=structurecolor!10, minimum width=2.55cm, minimum height=1.08cm,
+                   align=center, font=\footnotesize, inner sep=3pt},
+    core/.style={rectangle, rounded corners=3pt, draw=second, thick,
+                 fill=second!15, minimum width=2.55cm, minimum height=1.08cm,
+                 align=center, font=\footnotesize, inner sep=3pt},
+    config/.style={rectangle, rounded corners=3pt, draw=third, thick,
+                   fill=third!15, minimum width=2.55cm, minimum height=1.08cm,
+                   align=center, font=\footnotesize, inner sep=3pt},
+    ctrl/.style={->, >=Stealth, thick, structurecolor!60, dashed},
+    bus/.style={thick, structurecolor!60, dashed},
+    m2/.style={->, >=Stealth, thick, second!85!black, dashed},
+    m2bi/.style={<->, >=Stealth, thick, second!85!black, dashed},
+    m1/.style={->, >=Stealth, thick, red!70},
+    am/.style={->, >=Stealth, thick, black!50, dotted},
+    lbl/.style={font=\scriptsize, fill=white, inner sep=1.6pt, align=center}
+  ]
+    \node[config] (cfg) at (0, 3.9) {\textbf{配置器}\\Configurator};
+    \node[module] (per) at (-5.05, 1.15) {\textbf{感知}\\Perception};
+    \node[module] (wm)  at (0, 1.15)  {\textbf{世界模型}\\World Model};
+    \node[core]   (act) at (5.05, 1.15)  {\textbf{行动器}\\Actor};
+    \node[module] (mem)  at (-2.55, -1.6) {\textbf{短期记忆}\\Short-term Memory};
+    \node[module] (cost) at (2.55, -1.6)  {\textbf{代价评估}\\Cost};
+
+    \draw[bus] (cfg.south) -- (0, 2.6);
+    \draw[bus] (-5.05, 2.6) -- (5.05, 2.6);
+    \draw[ctrl] (-5.05, 2.6) -- (per.north);
+    \draw[ctrl] (0, 2.6) -- (wm.north);
+    \draw[ctrl] (5.05, 2.6) -- (act.north);
+    \node[lbl, text=structurecolor!80, anchor=south] at (1.85, 2.62) {执行控制};
+
+    \draw[m2] (per.east) -- (wm.west);
+    \node[lbl, text=second!90!black, anchor=south] at (-2.52, 1.28) {状态表征};
+    \draw[m2] (act.west) -- (wm.east);
+    \node[lbl, text=second!90!black, anchor=south] at (2.52, 1.28) {提议动作};
+
+    \draw[m2bi] (-0.5, 0.61) -- (-0.5, -0.22) -- (-2.55, -0.22) -- (mem.north);
+    \node[lbl, text=second!90!black, anchor=south] at (-1.52, -0.2) {状态读写};
+    \draw[m2] (0.5, 0.61) -- (0.5, -0.22) -- (2.55, -0.22) -- (cost.north);
+    \node[lbl, text=second!90!black, anchor=south] at (1.52, -0.2) {预测状态};
+
+    \draw[m2] (cost.east) -- (4.5, -1.6) -- (4.5, 0.61);
+    \node[lbl, text=second!90!black, anchor=east] at (4.35, -0.48) {代价优化};
+
+    \draw[m1] (per.south) -- (-5.05, -3.3) -- (5.6, -3.3) -- (5.6, 0.61);
+    \node[lbl, text=red!80] at (0.1, -3.3) {Mode-1 直接映射（快速习惯）};
+
+    \draw[am] (cost.south) -- (2.55, -4.25) -- (7.2, -4.25) -- (7.2, 1.15) -- (act.east);
+    \node[lbl, text=black!65] at (4.7, -4.25) {Mode-2 结果训练行动器（摊销推理）};
+  \end{tikzpicture}}
+  \caption{LeCun 认知架构的六个模块与两种操作模式。配置器负责全局控制（蓝色虚线）；Mode-2（审慎式，橙色虚线）由行动器提议动作输入世界模型预测未来，再经代价评估反馈优化行动器，并与短期记忆交互；Mode-1（反应式，红色实线）绕过世界模型，从感知直接映射到行动；Mode-2 优化的结果通过摊销推理（灰色点线）用于训练行动器的反应式策略。}
+  \label{fig:lecun-architecture-ch6}
+\end{figure}
+
+
+\section{图像与视频 JEPA：掩码预测与训练稳定性}
+
+\subsection{I-JEPA：图像掩码表征预测}
+
+2023 年，Assran 等人提出了 I-JEPA（Image-based JEPA），这是 JEPA 系列在图像领域的奠基之作，证明了非生成式表征预测的有效性\cite{assran2023ijepa}。I-JEPA 的核心设计包括三个组件：
+\begin{itemize}
+  \item \textbf{上下文编码器}：编码可见的图像块，生成上下文表征 $s_x$；
+  \item \textbf{目标编码器}：编码完整图像，再从输出表征中取出目标块，得到 $s_y$\cite{assran2023ijepa}。目标编码器是上下文编码器的指数移动平均（EMA）副本，梯度不通过它传播；
+  \item \textbf{预测器}：从上下文表征预测目标表征。
+\end{itemize}
+
+\begin{note}
+\textbf{名词解释：掩码表征预测（Masked Representation Prediction）}。
+传统的 MAE（掩码自编码器）会遮住图像的一部分，然后要求模型“画出”（重建）缺失的像素。而 I-JEPA 的“掩码表征预测”不要求画出像素，而是要求预测器输出一个\textbf{高维特征向量}，使得这个向量尽可能接近目标编码器编码完整图像后，从输出中取出的缺失块特征。这迫使模型学习图像的高层语义（如“这是一只猫的耳朵”），而不是死记硬背低级的像素纹理（如“这里有几个灰色像素块”）。
+\end{note}
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=3pt, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=3.2cm, minimum height=1cm,
+                align=center, font=\footnotesize},
+    pred_box/.style={rectangle, rounded corners=3pt, draw=second!80!black, thick,
+                     fill=second!15, minimum width=2.6cm, minimum height=1cm,
+                     align=center, font=\footnotesize},
+    gray_box/.style={rectangle, rounded corners=3pt, draw=gray!60, thick,
+                     fill=gray!10, minimum width=3.2cm, minimum height=1cm,
+                     align=center, font=\footnotesize},
+    state/.style={circle, draw=structurecolor!80, thick, fill=structurecolor!10,
+                  minimum size=1cm, align=center, font=\footnotesize},
+    arrow/.style={->, >=Stealth, thick, black!70},
+    red_dash/.style={->, >=Stealth, thick, red!70, dashed},
+    label/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+    \foreach \i in {0,1,2} {
+      \foreach \j in {0,1,2} {
+        \draw[gray!50, fill=white] (-0.9 + \i*0.6, -0.4 + \j*0.6) rectangle ++(0.6, 0.6);
+      }
+    }
+    \draw[gray!50, fill=blue!30] (-0.9, -0.4) rectangle ++(0.6, 0.6);
+    \draw[gray!50, fill=blue!30] (-0.9, 0.2) rectangle ++(0.6, 0.6);
+    \draw[gray!50, fill=blue!30] (-0.3, -0.4) rectangle ++(0.6, 0.6);
+    \draw[gray!50, fill=orange!40] (0.3, 0.8) rectangle ++(0.6, 0.6);
+    \draw[gray!50, fill=orange!40] (-0.3, 0.8) rectangle ++(0.6, 0.6);
+    \draw[gray!50, fill=orange!40] (0.3, 0.2) rectangle ++(0.6, 0.6);
+    
+    \node[font=\small\bfseries] at (0, 1.8) {输入图像};
+    
+    \fill[blue!30, draw=gray!50] (-1.2, -1.2) rectangle ++(0.3, 0.3);
+    \node[font=\scriptsize, anchor=west] at (-0.8, -1.05) {Context};
+    \fill[orange!40, draw=gray!50] (0.6, -1.2) rectangle ++(0.3, 0.3);
+    \node[font=\scriptsize, anchor=west] at (1.0, -1.05) {Target};
+
+    \node[box] (enc_x) at (4.5, 2.3) {上下文编码器\\Context Encoder};
+    \node[state] (sx) at (7.4, 2.3) {\(s_x\)};
+    \node[pred_box] (pred) at (10.1, 2.3) {预测器\\Predictor};
+    \node[state, draw=second!80!black, fill=second!15] (sy_hat) at (12.8, 2.3) {\(\hat{s}_y\)};
+
+    \draw[arrow] (0.9, 1.1) -- node[above, sloped, font=\scriptsize, text=black!70] {Context 块} (enc_x.west);
+    \draw[arrow] (enc_x) -- (sx);
+    \draw[arrow] (sx) -- (pred);
+    \draw[arrow] (pred) -- (sy_hat);
+
+    \node[gray_box] (enc_y) at (4.5, -1.5) {目标编码器\\Target Encoder (EMA)};
+    \node[state, draw=gray!60, fill=gray!10] (sy) at (8.2, -1.5) {\(s_y\)};
+
+    \draw[arrow] (0.9, -0.1) -- node[above, sloped, font=\scriptsize, text=black!70] {完整未掩码图像} (enc_y.west);
+    \draw[arrow] (enc_y) -- node[above=2pt, font=\scriptsize, text=black!70] {提取目标块} (sy);
+
+    % 停止梯度标记与损失连线（文字置于红虚线下方避免重叠）
+    \coordinate (loss_center) at (14.2, 0.4);
+    \draw[red_dash] (sy_hat.east) -| (loss_center);
+    \draw[red_dash] (sy.east) -| (loss_center);
+    \draw[thick, red!70] (9.5, -1.7) -- (9.8, -1.3);
+    \draw[thick, red!70] (9.5, -1.3) -- (9.8, -1.7);
+    \node[font=\scriptsize, text=red!70] at (9.65, -2.05) {停止梯度};
+    
+    \node[circle, draw=red!70, thick, fill=white, inner sep=2pt, font=\footnotesize] at (loss_center) {\(E\)};
+    \node[font=\footnotesize, text=red!80!black, anchor=west] at (14.6, 0.4) {\(\text{Loss} = \|\hat{s}_y - s_y\|_2^2\)};
+  \end{tikzpicture}}
+  \caption{I-JEPA 架构。输入图像划分为上下文块（Context）与目标块（Target）。上下文编码器编码可见块得到 \(s_x\) 并由预测器预测目标表征 \(\hat{s}_y\)；目标编码器（EMA）对完整未掩码图像编码后提取目标块表征 \(s_y\)。损失在表征空间计算，目标分支停止梯度以防坍塌。}
+  \label{fig:ijepa-architecture}
+\end{figure}
+
+\subsection{V-JEPA：视频掩码表征预测与物理直觉}
+
+2024 年，Meta 发布了 V-JEPA（Video Joint Embedding Predictive Architecture），将 JEPA 范式从图像扩展到视频\cite{bardes2024vjepa}。V-JEPA 使用 ViT 作为编码器，接收 16 帧 224$\times$224 分辨率的视频，将每个视频块嵌入为表征，然后从可见区域的表征预测被掩码区域的表征。
+
+\begin{note}
+\textbf{名词解释：时空块（Space-Time Tubelets / Tokens）}。
+在图像中，我们将画面切成二维的“图块”（Patch）；但在视频中，不仅有空间维度，还有时间维度。V-JEPA 将视频划分为三维的“时空块”（例如 \(2\times16\times16\) 的立方体，包含 2 帧画面上的 \(16\times16\) 像素区域）。每一个时空块同时包含了物体的一小块外观及其在极短时间内的运动信息。
+\end{note}
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=3pt, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=3cm, minimum height=1cm,
+                align=center, font=\footnotesize},
+    pred_box/.style={rectangle, rounded corners=3pt, draw=second!80!black, thick,
+                     fill=second!15, minimum width=2.6cm, minimum height=1cm,
+                     align=center, font=\footnotesize},
+    gray_box/.style={rectangle, rounded corners=3pt, draw=gray!60, thick,
+                     fill=gray!10, minimum width=3cm, minimum height=1cm,
+                     align=center, font=\footnotesize},
+    state/.style={circle, draw=structurecolor!80, thick, fill=structurecolor!10,
+                  minimum size=1cm, align=center, font=\footnotesize},
+    arrow/.style={->, >=Stealth, thick, black!70},
+    red_dash/.style={->, >=Stealth, thick, red!70, dashed},
+    label/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+    \node[font=\small\bfseries] at (-1.2, 2.3) {输入视频与时空掩码};
+    
+    \def\drawframe#1{
+      \draw[gray!50, thick, fill=white] (#1, -0.8) rectangle ++(1.2, 1.2);
+      \draw[gray!50] (#1+0.6, -0.8) -- (#1+0.6, 0.4);
+      \draw[gray!50] (#1, -0.2) -- (#1+1.2, -0.2);
+    }
+    
+    \drawframe{-3.6}
+    \drawframe{-1.8}
+    \drawframe{0.0}
+    
+    \foreach \x in {-3.6, -1.8, 0.0} {
+      \draw[gray!50, fill=blue!40] (\x, -0.2) rectangle ++(0.6, 0.6);
+      \draw[gray!50, fill=orange!60] (\x+0.6, -0.8) rectangle ++(0.6, 0.6);
+    }
+    
+    \node[font=\scriptsize] at (-3.0, -1.15) {帧 \(t-1\)};
+    \node[font=\scriptsize] at (-1.2, -1.15) {帧 \(t\)};
+    \node[font=\scriptsize] at (0.6, -1.15) {帧 \(t+1\)};
+
+    \draw[red!70, thick, dashed, rounded corners=2pt] (-3.7, -0.25) rectangle (0.7, 0.5);
+    \node[font=\scriptsize, text=red!70, above=2pt] at (-1.5, 0.5) {时空块 (Context)};
+    
+    \draw[red!70, thick, dashed, rounded corners=2pt] (-3.1, -0.88) rectangle (1.3, -0.15);
+    \node[font=\scriptsize, text=red!70, below=2pt] at (-0.9, -1.42) {时空块 (Target)};
+
+    \node[box] (enc_x) at (4.3, 1.7) {上下文编码器\\(ViT)};
+    \node[state] (sx) at (7.0, 1.7) {\(s_x\)};
+    \node[pred_box] (pred) at (9.6, 1.7) {预测器\\(Transformer)};
+    \node[state, draw=second!80!black, fill=second!15] (sy_hat) at (12.1, 1.7) {\(\hat{s}_y\)};
+
+    \draw[arrow] (0.7, 0.15) -- (enc_x.west);
+    \draw[arrow] (enc_x) -- (sx);
+    \draw[arrow] (sx) -- (pred);
+    \draw[arrow] (pred) -- (sy_hat);
+
+    \node[gray_box] (enc_y) at (4.3, -1.7) {目标编码器\\(EMA, ViT)};
+    \node[state, draw=gray!60, fill=gray!10] (sy) at (7.0, -1.7) {\(s_y\)};
+
+    \draw[arrow] (1.3, -0.5) -- (enc_y.west);
+    \draw[arrow] (enc_y) -- (sy);
+
+    % 损失框（V-JEPA 采用 L1 损失）与干净的无重叠连线
+    \node[rectangle, draw=red!70, thick, fill=red!5, rounded corners=2pt,
+          minimum width=3.0cm, minimum height=0.85cm, font=\footnotesize] (loss_box) at (13.8, 0) {误差 \(\|\hat{s}_y - s_y\|_1\)};
+
+    \draw[red_dash] (sy_hat.east) -| (loss_box.north);
+    \draw[red_dash] (sy.east) -| (loss_box.south);
+    \draw[thick, red!70] (8.3, -1.9) -- (8.6, -1.5);
+    \draw[thick, red!70] (8.3, -1.5) -- (8.6, -1.9);
+    \node[font=\scriptsize, text=red!70] at (8.45, -2.25) {停止梯度};
+
+    \node[font=\scriptsize, text=red, align=center] at (13.8, -2.25) {误差变大：离开训练流形};
+  \end{tikzpicture}}
+  \caption{V-JEPA 架构。视频被切分为时空块（Tubelets）并施加掩码，上下文编码器和目标编码器（EMA）分别提取表征。预测器从可见块预测被掩码的时空表征并以 $L_1$ 损失优化。由于预测发生在抽象表征空间，后续工作用预测误差检查模型对违反物理规律场景的反应\cite{garrido2025intuitive}。}
+  \label{fig:vjepa-architecture}
+\end{figure}
+
+后续研究表明，在表征空间中做掩码预测的视频模型能够表现出\textbf{物理直觉}：在没有显式物理假设的情况下，从普通视频中学习物体持久、形状一致等规律。当模型看到违反这些规律的场景时，预测误差会增大\cite{garrido2025intuitive}。
+
+\begin{note}
+\textbf{名词解释：物理直觉（Physical Intuition）}。
+在 V-JEPA 的语境下，“直觉”并非指模型真正懂得了牛顿力学公式，而是指它通过海量视频学会了物理世界的“常识轨迹”。例如，它知道“杯子掉落会碎”、“球碰到墙会反弹”。当给模型输入一段违背这些常识的视频（如“杯子穿墙而过”）时，由于它无法在表征空间中用过往学习到的规律去预测下一帧，它的预测误差（Loss）会瞬间飙升。这里的惊讶度就是表征空间中的预测误差，预测表征与实际编码到的表征相距越远，惊讶度越高。
+\end{note}
+
+\subsection{训练稳定性：从 EMA 到 SIGReg 与稀疏正则化}
+
+\subsubsection{表征坍塌的数学本质}
+
+表征坍塌（Representation Collapse）是 JEPA 训练中最致命的失败模式\cite{assran2023ijepa}。与生成式模型（如 MAE 或 VAE）不同，JEPA 的损失函数中\textbf{没有像素重建项}。在生成式模型中，如果编码器将不同输入映射为相同表征，解码器将无法重建出多样化的原始图像，巨大的重建误差会提供强烈的梯度信号来阻止坍塌。
+
+但在 JEPA 中，如果编码器将所有输入都映射为一个常数向量 $c$，那么对于任意输入 $x$ 和目标 $y$，预测器的输出 $\mathrm{Pred}(s_x, z)$ 将永远等于目标 $s_y=c$，损失函数直接降为 $0$。这种“平凡解”使得模型完全丧失了对世界的表征能力。
+
+\begin{note}
+\textbf{名词解释：表征坍塌（Representation Collapse）}。
+想象一个学生自己出题、自己作答，题目和答案永远都是“温度是 20 度”。误差一直是 0，但他实际上什么都没学到。在神经网络中，如果编码器把所有不同的图片都输出为同一个固定的向量，预测目标和预测结果就一起变成常数，损失降为 0，模型就“坍塌”了。它无法分辨猫和狗，也无法进行任何后续的规划。
+\end{note}
+
+LeCun 在立场论文中，将防坍塌问题形式化为四个必须同时满足的训练标准\cite{lecun2022path}：
+\begin{enumerate}
+  \item 最大化上下文表征 $s_x$ 的信息含量（防止 $x$ 编码器坍塌）；
+  \item 最大化目标表征 $s_y$ 的信息含量（防止 $y$ 编码器坍塌）；
+  \item 使目标 $s_y$ 可从上下文 $s_x$ 预测（预测对齐损失）；
+  \item 最小化潜在变量 $z$ 的信息含量（防止 $z$ 平凡地复制目标）。
+\end{enumerate}
+如何在不使用负样本（Negative Samples）的情况下同时满足上述四个标准，是 JEPA 训练机制演进的核心主线。
+
+\subsubsection{启发式时代：EMA 目标编码器与停止梯度}
+
+I-JEPA 和 V-JEPA 采用了一种基于非对称自蒸馏的启发式方案：使用两个编码器副本：上下文编码器 $\theta$（通过梯度下降训练）和目标编码器 $\bar{\theta}$（通过指数移动平均 EMA 更新）：
+\begin{equation}
+   \bar{\theta} \leftarrow \alpha \cdot \bar{\theta} + (1 - \alpha) \cdot \theta.
+\end{equation}
+同时，对目标编码器的输出施加停止梯度操作（Stop-Gradient），即 $\mathrm{sg}(s_y)$。
+
+这种非对称设计的防坍塌原理在于：由于 $\alpha$ 通常极大（如 $0.999$），目标编码器演化非常缓慢。如果上下文编码器开始坍塌，它的输出会趋向于常数，但滞后的目标编码器仍然能产生多样化的目标信号。预测器为了拟合这些多样化的目标，会产生一个巨大的损失信号，从而将上下文编码器“推离”平凡解。
+
+然而，EMA 和停止梯度本质上是工程技巧（Heuristics）。它们对动量系数 $\alpha$ 和预测器的容量极其敏感，往往需要精心调参才能稳定；更重要的是，EMA 无法提供“为什么这样一定能避免坍塌”的严格数学证明。
+
+\subsubsection{走向理论：SIGReg 与端到端极简 JEPA}
+
+2025 年，LeJEPA 彻底抛弃了 EMA，提出了 \textbf{SIGReg}（Sketched Isotropic Gaussian Regularization）\cite{balestriero2025lejepa}。SIGReg 的核心思想是：\textbf{强制嵌入向量的分布匹配标准各向同性高斯分布（Isotropic Gaussian Distribution）}。
+
+\begin{note}
+\textbf{名词解释：各向同性高斯分布}。各向同性指高斯分布在所有方向上的方差完全相同（协方差矩阵为单位阵 \(\Sigma = I\)），其概率密度在空间中呈现完美的球形对称。与常数或低秩分布相比，各向同性高斯分布在给定方差下具有\textbf{最大熵}，这意味着它强迫模型尽可能均匀地使用特征空间的所有维度，从而彻底杜绝了“某些维度失效”的坍塌现象。
+\end{note}
+
+具体而言，SIGReg 并不直接在高维空间中计算分布差异，而是将嵌入向量 $s$ 随机投影到 $M$ 个一维方向上（$u_m^\top s$），然后通过 Epps-Pulley 检验来计算这些一维投影的分布与标准正态分布 $\mathcal{N}(0, 1)$ 之间的差异：
+\begin{equation}
+  \label{eq:sigreg}
+   \mathcal{L}_{\text{SIGReg}}(s) = \frac{1}{M} \sum_{m=1}^{M} D_{\text{EP}}\left( u_m^\top s \parallel \mathcal{N}(0, 1) \right).
+\end{equation}
+
+\begin{note}
+\textbf{名词解释：Epps-Pulley 检验}。Epps-Pulley 检验是一种基于经验特征函数（Empirical Characteristic Function）的统计方法，用于检验一组样本是否来自标准正态分布。与常见的 KS 检验或矩匹配相比，Epps-Pulley 检验对分布的“尾部”和“多峰性”极其敏感，不仅比较均值方差，还能严格惩罚分布形状的偏差。
+\end{note}
+
+正如第 6.1.3 节的 LeJEPA 定理所述，SIGReg 对应线性可识别性。\textbf{LeWorldModel}（LeWM）表明，仅用下一步预测误差和 SIGReg，也可以端到端训练 JEPA\cite{maes2026lewm}。
+
+\subsubsection{SIGReg 的缺陷与 VISReg 的解耦}
+
+尽管 SIGReg 在理论上非常优雅，但 2026 年 Wu、Balestriero 和 Levine 提出的 \textbf{VISReg} 指出，SIGReg 在实际应用中存在两个致命缺陷\cite{visreg2026}：
+
+\begin{itemize}
+  \item \textbf{坍塌时梯度消失}：当模型濒临坍塌时，特征分布的方差趋于零，分布变得极度尖锐。此时 SIGReg 的正则化损失曲面发生非线性饱和，\textbf{梯度反而趋近于零}。这意味着在模型最需要被拉回正轨的危急时刻，SIGReg 却失去了纠正能力。
+  \item \textbf{尺度-形状耦合（Scale-Shape Coupling）}：SIGReg 用同一次检验同时约束嵌入分布的“尺度”（Scale，即方差/幅度）和“形状”（Shape，即偏度、峰度等形态）。特征整体方差趋近零时，投影远离 \(\mathcal{N}(0,1)\)，式~\eqref{eq:sigreg} 的损失是大的；此时梯度接近零，低方差特征推不回去。
+\end{itemize}
+
+为了解决这个问题，VISReg 将正则化目标\textbf{解耦为“尺度”和“形状”两个独立约束}：
+\begin{equation}
+   \mathcal{L}_{\text{VISReg}} = (1-\lambda)\mathcal{L}_{\text{pred}} + \lambda\mathcal{L}_{\text{Reg}},
+\end{equation}
+其中 $\mathcal{L}_{\text{Reg}}$ 含尺度项、形状项和中心项 $\mathcal{L}_{\text{center}}=\|\mu\|_2^2$。尺度项强制各维度方差趋近于 $1$；形状项在方差归一化后约束分布形态；中心项把特征均值拉回原点。这种解耦设计确保了即使在极度坍塌的状态下，模型仍能获得\textbf{非零的强梯度信号}。
+
+\subsubsection{引入稀疏性：Rectified LpJEPA 与 RDMReg}
+
+无论是 SIGReg 还是 VISReg，都要求特征服从高斯分布，这隐含了一个生物学上的矛盾：\textbf{高斯分布要求特征极度稠密}，即绝大多数神经元在任何输入下都保持激活。这与人类大脑高度\textbf{稀疏编码}的机制背道而驰，会导致特征之间的严重干扰。
+
+\begin{note}
+\textbf{名词解释：整流广义高斯分布（RGG）与 $\ell_0$ 稀疏度}。
+\textbf{整流（Rectified）}指通过类似 ReLU 的截断操作将负值强制归零，从而产生大量的零值。\textbf{广义（Generalized）}指引入了形状参数 \(\beta\)，用于控制分布的尖峰程度。RGG 是兼具“连续正值”与“大量零值”的混合分布。
+\textbf{$\ell_0$ 稀疏度}指向量中非零元素占总元素的比例（即 $\|x\|_0 / d$）。该数值越小，意味着表征越稀疏（即大部分神经元处于静息状态）。
+\end{note}
+
+Rectified LpJEPA 引入了 \textbf{RDMReg}（Rectified Distribution Matching Regularization）\cite{kuang2026lpjepa}。RDMReg 将嵌入投影匹配的目标改为\textbf{整流广义高斯分布（RGG）}。论文报告，在 ImageNet-100 上，Encoder Acc 为 85.08，L0 sparsity 为 0.7298。论文把 L0 sparsity 定义为非零元比例，数值越小表示越稀疏。
+
+\begin{table}[htbp]
+  \caption{JEPA 坍塌预防机制的演进与理论支撑}
+  \label{tab:collapse-prevention}
+  \centering
+  \small
+  \begin{tabular}{p{0.12\textwidth}p{0.20\textwidth}p{0.24\textwidth}p{0.24\textwidth}}
+  \toprule
+  \textbf{机制} & \textbf{分布匹配目标} & \textbf{核心优势} & \textbf{致命缺陷 / 局限} \\
+  \midrule
+  EMA + 停止梯度 & 无显式匹配（时间滞后） & 简单直观，早期模型常用 & 纯启发式，依赖超参数，无理论保证 \\
+  SIGReg & 各向同性高斯分布 & 线性可识别，端到端极简训练 & 坍塌时梯度消失，尺度-形状耦合 \\
+  VISReg & 解耦的尺度 + 形状 & 坍塌时梯度不消失，少数据高效 & 需额外调参平衡两项损失 \\
+  RDMReg & 整流广义高斯（RGG） & 高稀疏度，降低特征干扰 & 损失函数计算较复杂 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{LeVJEPA：视频 JEPA 的去补丁化}
+
+2026 年，Kuhn 等人提出了 LeVJEPA，这是首个基于 LeJEPA 无坍缩目标训练的视频编码器\cite{kuhn2026levjepa}。LeVJEPA 的核心贡献在于\textbf{完全摒弃了视频 JEPA 的“架构补丁”}：EMA、stop-gradient、专用预测器全部去掉，仅保留单一编码器加投影器，训练目标只有一个超参数。
+
+\begin{note}
+\textbf{名词解释：架构补丁（Architectural Patches）}。
+在软件工程中，补丁用来修复漏洞；在深度学习中，当模型训练不稳定（如发生坍塌）时，研究者往往会加入 EMA、停止梯度、额外的正则化项等复杂的机制。这些机制虽然有效，但让模型架构变得臃肿。LeVJEPA 的“去补丁化”意味着它通过更本质的数学目标（SIGReg）一步到位解决了问题，不再依赖针对单一故障临时加入的机制。
+\end{note}
+
+LeVJEPA 将 SIGReg 直接搬到视频领域，并在每个视图随机丢弃 \textbf{95\% 的 token}。一个反直觉的发现是：丢弃比例越高，ImageNet-1K 线性探针指标反而从 33.9\% 涨到 \textbf{47.6\%}，极度稀疏的视图迫使模型学习更具判别性的表征。预训练 FLOPs 比 V-JEPA 2 低 \textbf{5.6--20.8 倍}；算力拉平后 ImageNet-1K 达到 \textbf{61.0}，反超最强视频基线 \textbf{7.6 个点}。
+
+结合 LeWM（图像）和 LeVJEPA（视频）的结果，可以得出结论：EMA 在 JEPA 中并非不可或缺，SIGReg 类分布匹配正则化提供了更简洁、更有理论保证的替代方案。
+
+\subsection{Causal-JEPA：物体中心的因果世界模型}
+
+标准的 I-JEPA 和 V-JEPA 都是在\textbf{像素网格（Pixel Grid）}上进行随机掩码的。虽然这种方法在提取整体场景语义时非常有效，但在需要精细物理推理和因果推断的任务中，却暴露出致命缺陷：第一，随机遮挡像素块会破坏物体的几何边界；第二，基于像素的表征容易学到“伪相关”（如“杯子”和“桌子”总是同时出现），而无法理解“如果我把杯子推下桌子，它会掉落”的因果规律。
+
+为了弥补这一空白，Causal-JEPA（C-JEPA，ICML 2026）将掩码预测从图像块扩展到\textbf{物体中心表征（Object-Centric Representation）}\cite{nam2026cjepa}。
+
+\begin{note}
+\textbf{名词解释：物体中心（Object-Centric）与绑定问题（Binding Problem）}。
+在传统的神经网络中，一张图片被展平为一个全局特征向量。如果画面中有一个红球和蓝方块，特征向量里可能既包含红色又包含方形，这就是著名的\textbf{“绑定问题”}，即模型无法将不同的属性清晰分配给独立的实体。
+\textbf{物体中心表征}强制模型在潜空间中将场景解耦为独立的实体，每个实体拥有自己的外观和位置。这就好比将混在一起的颜料，重新分离成单独的一盘盘纯色。
+\end{note}
+
+C-JEPA 的核心架构依赖于\textbf{物体槽（Object Slots）}。模型首先通过槽注意力机制（Slot Attention），将高维图像帧解析为一组固定数量的潜在向量，每个向量对应场景中的一个独立物体。
+
+\begin{note}
+\textbf{名词解释：物体槽（Object Slots）}。
+你可以把“槽”想象成一个个带有感知能力的“小抽屉”。模型初始化 \(K\) 个空抽屉，让它们相互竞争，去“抢注”图像不同区域的特征。经过几轮迭代，每个抽屉就会收敛到画面中的一个独立物体上（如一辆车、一个行人）。
+\end{note}
+
+C-JEPA 在时间序列上对这些物体槽进行建模。在历史时间步中，模型会随机选择某些物体的槽，并将其替换为掩码标记，训练目标有两个：恢复被掩码物体的表征，以及预测下一步所有物体的状态。同时，智能体的动作和本体感觉作为条件变量注入，迫使模型学习动作与物体状态变化之间的因果关系。
+
+\begin{note}
+\textbf{名词解释：潜在因果干预（Latent Causal Interventions）}。
+C-JEPA 把物体级掩码解释为对可观测性的潜在干预。训练时，选中的物体槽被换成掩码标记，预测器根据其余物体和辅助变量恢复这些槽。这一操作改变预测器能看到的信息，场景的状态转移保持不变。第2章的 \(do(X=x)\) 会把结构方程替换为 \(X=x\)，并切断指向 \(X\) 的箭头。
+\end{note}
+
+论文报告，相对同一架构但不做物体级掩码的模型，反事实推理准确率绝对提升约 20\%。在 Push-T 的模型预测控制中，C-JEPA 的规划速度比 DINO-WM 快 8 倍以上\cite{nam2026cjepa}。
+
+
+\section{走向真实的 JEPA：规模扩展、工程极简与持续适应}
+
+本节介绍 JEPA 从理论模型走向真实物理世界的演进路径。第 6.3.1 节与第 6.3.2 节介绍 Meta 的 V-JEPA 2 系列，展示如何通过两阶段训练将无动作的视频表征转化为可规划的世界模型，并通过密集预测损失提升空间精度；第 6.3.3 节介绍 LeWorldModel，探讨一种抛弃庞大预训练、从像素端到端训练的极简分支；第 6.3.4 至 6.3.6 节则分别讨论 JEPA 在跨模态对齐、驾驶规划加速和环境偏移适应上面临的挑战与最新解法。
+
+\subsection{V-JEPA 2：两阶段规模化预训练与动作条件化}
+
+2025 年，Meta 发布了 V-JEPA 2，将 JEPA 范式从纯表征学习正式扩展到规划和决策\cite{assran2025vjepa2}。V-JEPA 2 的编码器最大约 10 亿参数，动作条件预测器约 3 亿参数，其核心设计是一个两阶段方法：第一阶段在海量视频上预训练通用的物理表征，第二阶段利用少量机器人数据学习动作条件预测（即 V-JEPA 2-AC）。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, text width=2.4cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    enc/.style={rectangle, rounded corners=4pt, draw=second!80!black, thick,
+                fill=second!15, text width=2.4cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    pred/.style={rectangle, rounded corners=4pt, draw=third!80!black, thick,
+                 fill=third!12, text width=2.8cm, minimum height=0.9cm,
+                 align=center, font=\scriptsize},
+    lossbox/.style={rectangle, rounded corners=4pt, draw=gray!60, thick,
+                    fill=gray!10, text width=2.4cm, minimum height=0.9cm,
+                    align=center, font=\scriptsize},
+    act/.style={rectangle, rounded corners=4pt, draw=red!70, thick,
+                fill=red!8, text width=1.8cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    arr/.style={->, thick, black!60, >=Stealth, rounded corners=4pt},
+    tgtarr/.style={->, thick, red!70, dashed, >=Stealth, rounded corners=4pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \begin{scope}[shift={(0, 2.8)}]
+      \node[box] (vid1) at (0,0) {大规模视频\\(100万+小时)};
+      \node[enc] (enc1) at (3.6,0) {ViT 编码器\\(在线 / EMA 目标)};
+      \node[pred] (pred1) at (7.6,0) {预测器\\(Transformer)};
+      \node[lossbox] (loss1) at (11.4,0) {L1 损失\\(表征空间)};
+      
+      \draw[arr] (vid1) -- (enc1);
+      \draw[arr] (enc1) -- node[above, lbl] {上下文 \(s_x\)} (pred1);
+      \draw[arr] (pred1) -- node[above, lbl] {预测 \(\hat{s}_y\)} (loss1);
+      \draw[tgtarr] (enc1.south) -- ++(0,-0.9) -| (loss1.south);
+      \node[lbl, text=red!75!black] (t1lbl) at (7.6, -0.9) {EMA 目标表征 \(s_y\)（停止梯度）};
+      
+      \node[draw, dashed, thick, black!40, rounded corners=6pt, fit=(vid1) (loss1) (t1lbl), inner sep=0.35cm, 
+            label={[font=\small\bfseries, text=structurecolor]above:阶段 1：无动作预训练（Understanding \& Prediction）}] (stage1) {};
+    \end{scope}
+
+    \begin{scope}[shift={(0, -2.5)}]
+      \node[box] (vid2) at (0, 1.5) {机器人视频\\(<62h Droid)};
+      \node[enc, fill=gray!15, draw=black!50] (enc2) at (0, -0.8) {冻结 ViT 编码器\\(V-JEPA 2)};
+      
+      \node[act] (act2) at (4.5, 1.5) {动作 \(a_t\)\\(7维)};
+      \node[pred] (pred2) at (4.5, -0.8) {动作条件预测器\\(Block-Causal Transformer)};
+      
+      \node[lossbox] (loss2) at (11.4, -0.8) {教师强制损失\\+ 滚动损失};
+      
+      \draw[arr] (vid2) -- (enc2);
+      \draw[arr] (enc2) -- node[above, lbl] {表征 \(s_t\)} (pred2);
+      \draw[arr] (act2) -- node[right, lbl] {条件输入} (pred2);
+      \draw[arr] (pred2) -- node[above, lbl] {预测 \(\hat{s}_{t+1}\)} (loss2);
+      \draw[tgtarr] (enc2.south) -- ++(0,-0.95) -| (loss2.south);
+      \node[lbl, text=red!75!black] (t2lbl) at (5.7, -1.75) {真实目标表征 \(s_{t+1}\)（冻结编码器提供）};
+      
+      \node[draw, dashed, thick, black!40, rounded corners=6pt, fit=(vid2) (act2) (enc2) (pred2) (loss2) (t2lbl), inner sep=0.35cm, 
+            label={[font=\small\bfseries, text=second!80!black]below:阶段 2：动作条件化后训练（Action-Conditioned, 2-AC）}] (stage2) {};
+    \end{scope}
+  \end{tikzpicture}}
+  \caption{V-JEPA 2 的两阶段训练框架。阶段 1 在大规模视频上通过掩码表征预测学习通用的物理世界表征；阶段 2 在不到 62 小时的 Droid 机器人视频上后训练动作条件预测器，使其具备零样本规划能力（V-JEPA 2-AC）。}
+  \label{fig:vjepa2-architecture}
+\end{figure}
+
+在\textbf{阶段 1（无动作预训练）}中，V-JEPA 2 在超过 100 万小时的互联网视频和图像上进行自监督学习\cite{assran2025vjepa2}。编码器采用标准的 ViT 架构，提供 ViT-L（300M）、ViT-H（600M）和 ViT-g（1B）三种规模。视频被切分为 3D tubelets（$2\times16\times16$）的时空块进行 Token 化，损失函数为预测器输出与 EMA 目标编码器输出之间的 L1 距离。这一阶段让模型内化了基本的物理规律（如重力、碰撞）和场景的连续性。
+
+在\textbf{阶段 2（动作条件化后训练）}中，模型冻结了阶段 1 的视觉编码器，仅训练一个 300M 参数的动作条件预测器。训练数据仅使用了 Droid 数据集中不到 62 小时的未标注机器人视频（遥操作的 Franka Panda 演示，无任务标签、无奖励、无成功指示）。之所以能用这么少的数据，是因为阶段 1 已经完成了“认识世界”的重任，阶段 2 只需学习“动作如何引起状态变化”。
+
+\begin{note}
+\textbf{名词解释：块因果注意力（Block-Causal Transformer）}。
+在 V-JEPA 2-AC 的预测器中，时间步是严格向前推进的（不能偷看未来的画面），因此必须使用“因果注意力”。但为了计算效率，它并不是严格按单个 Token 遮挡，而是按“时间块”进行因果掩码，当前时间块只能看到过去的时间块，从而既保证了因果性，又极大提升了 GPU 上的并行计算速度。
+\end{note}
+
+\textbf{零样本规划能力}：Meta 将 V-JEPA 2-AC 零样本部署到两个不同实验室的 Franka 机械臂上，在之前未见过的环境中，拾取放置任务的实验室平均成功率约为 \textbf{65\% 到 80\%}。论文表 2 中，Lab 1 的杯子和盒子都是 80\%，Lab 2 的杯子是 80\%、盒子是 50\%，两个实验室的平均分别是 80\% 和 65\%。其规划过程采用了交叉熵方法（CEM，800 个样本，10 次细化迭代，规划时域为 1）在潜空间中搜索最优动作序列（该规划算法属于第 6.4 节讨论的“目标条件潜在距离规划”范式）。这证明了基于大规模视频预训练的表征能够直接支持复杂的三维物理规划。
+
+\subsection{V-JEPA 2.1：密集特征学习}
+
+尽管 V-JEPA 2 在全局场景理解上表现优异，但其预训练使用的是\textbf{稀疏掩码预测损失}，仅对被掩码的 Token 计算损失，这导致模型对可见 Token 的空间感知极弱。这就像一个人虽然知道“这是一张厨房照片”，却说不清“洗碗机到底在左边还是右边”。为了解决这一问题，2026 年 3 月，Meta 发布了 V-JEPA 2.1，提出了 \textbf{Dense Predictive Loss}（密集预测损失）\cite{mur2026vjepa21}。
+
+\begin{note}
+\textbf{名词解释：密集预测损失（Dense Predictive Loss）}。
+传统的 I-JEPA 和 V-JEPA 只对“被遮住的盲区”算误差。Dense Loss 则要求网络对所有 Token（无论是遮住的还是可见的）都输出准确的预测。由于可见 Token 也参与了损失计算，模型被迫对整幅画面进行精确定位和特征提取，从而获得了极强的局部空间感知能力。
+\end{note}
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.3cm, minimum height=1cm,
+                align=center, font=\footnotesize},
+    pred/.style={rectangle, rounded corners, draw=third!80, thick,
+                 fill=third!15, minimum width=2.2cm, minimum height=1cm,
+                 align=center, font=\footnotesize},
+    loss/.style={rectangle, rounded corners, draw=red!60, thick,
+                 fill=red!10, minimum width=2.6cm, minimum height=1cm,
+                 align=center, font=\footnotesize},
+    arr/.style={->, >=Stealth, thick, black!60},
+    bgbox/.style={rectangle, rounded corners=4pt, draw=gray!30, fill=gray!6}
+  ]
+    % 左面板：传统 JEPA（背景框完整包裹三个节点与说明）
+    \node[bgbox, minimum width=9.4cm, minimum height=2.9cm] (bg1) at (1.55, 0.2) {};
+    \node[font=\small\bfseries, above=0.15cm of bg1] {传统 JEPA：稀疏掩码损失};
+    \node[box] (in1) at (-1.5, 0.5) {输入\\（含掩码）};
+    \node[pred] (p1) at (1.45, 0.5) {预测器};
+    \node[loss] (l1) at (4.5, 0.5) {只计算\\Masked Loss};
+    \draw[arr] (in1) -- (p1);
+    \draw[arr] (p1) -- (l1);
+    \node[font=\scriptsize, text=black!65, below=0.18cm of l1, align=center] {可见 Token 被忽略};
+
+    % 右面板：V-JEPA 2.1（背景框完整包裹三个节点与说明）
+    \node[bgbox, minimum width=9.4cm, minimum height=2.9cm] (bg2) at (11.75, 0.2) {};
+    \node[font=\small\bfseries, above=0.15cm of bg2] {V-JEPA 2.1：密集预测损失};
+    \node[box] (in2) at (8.7, 0.5) {输入\\（含掩码）};
+    \node[pred] (p2) at (11.65, 0.5) {预测器};
+    \node[loss, fill=second!10, draw=second!80] (l2) at (14.7, 0.5) {Dense Loss\\(所有 Token)};
+    \draw[arr] (in2) -- (p2);
+    \draw[arr] (p2) -- (l2);
+    \node[font=\scriptsize, text=black!65, below=0.18cm of l2, align=center] {可见 Token 与掩码 Token 同时接受监督};
+  \end{tikzpicture}}
+  \caption{V-JEPA 2.1 的 Dense Predictive Loss 与传统 JEPA 掩码损失的对比。传统 JEPA 仅对被掩码的 Token 计算损失，而 V-JEPA 2.1 将可见 Token 也纳入损失计算，对所有时空位置做密集预测。}
+  \label{fig:vjepa21-dense-loss}
+\end{figure}
+
+这一改进显著提升了模型在需要精细空间推理任务上的表现。在匹配规划器（800 个样本、10 次迭代、时域 1、约 3 秒）下，抓取成功率从 60\% 升到 70\%。另一组 80\% 的结果使用 300 个样本、15 次迭代、时域 8、约 14 秒，不能和前一组直接相减。到达任务仍是 100\%，拾取放置仍是 80\%。在 Tartan Drive 机器人导航上，绝对轨迹误差（ATE）降至 5.687；在 NYUv2 深度估计的线性探针（Linear Probe）上，RMSE 降至 0.307\cite{mur2026vjepa21}。
+
+\subsection{LeWorldModel：极简端到端 JEPA}
+
+虽然 V-JEPA 2 系列依赖大规模预训练和两阶段训练提升性能，但 2026 年发布的 \textbf{LeWorldModel}（LeWM）证明了：\textbf{直接从原始像素端到端训练 JEPA 是完全可行的，且极度轻量}。
+
+\begin{note}
+\textbf{名词解释：端到端（End-to-End）与极简架构}。
+在深度学习中，“端到端”指从输入到输出用同一套目标训练，中间模块一起更新。LeWM 抛弃了 V-JEPA 2 的重型 ViT 架构，删除了所有复杂的辅助损失，把世界模型的训练门槛降到了极低。
+\end{note}
+
+LeWM 从原始像素出发，把编码器与预测器放在一起训练，并且训练稳定。论文称它是首个只用两项损失完成这种训练的 JEPA\cite{maes2026lewm}：
+\begin{itemize}
+  \item \textbf{两个损失项}：仅包含下一步嵌入预测损失和 SIGReg 正则项，不依赖任何 EMA、停止梯度或复杂的多损失组合。
+  \item \textbf{超参数极简}：将可调超参数从通常的 6 个减少到了仅剩 1 个（SIGReg 的权重）。
+  \item \textbf{参数量}：仅约 1500 万参数，单张 NVIDIA L40S 数小时即可完成训练。
+\end{itemize}
+
+在 2D 和 3D 控制任务（如 PushT、Two Rooms）上，LeWM 的规划速度比基于基础模型的视频世界模型\textbf{快 48 倍}，同时保持了极具竞争力的成功率。LeWM 的潜空间编码了清晰的物理结构，能够可靠检测出物理上不合理的事件。LeWM 的意义在于证明了 JEPA 的\textbf{工程简洁性}，让中小型研究团队也能轻松复现和改进。
+
+\subsection{跨模态扩展：JEPA 与 LLM 的表征对齐}
+
+除了将动作接口直接连接在 JEPA 上，为了赋予其更高级的语义理解能力，我们还可以将视频编码器与大型语言模型（LLM）对齐。对齐后，Llama 3.1 8B 的 scaling 设定在 PerceptionTest 上达到 84.0、在 TempCompass 上达到 76.9\cite{assran2025vjepa2}。
+
+这里有两种做法：
+\begin{itemize}
+  \item \textbf{分阶段对齐}：第一阶段只训练投影函数 $\phi$，将 JEPA 的视频表征映射到 LLM 的 token 空间；后续阶段训练投影器与 LLM 的全部参数。视觉编码器可以冻结，也可以解冻。
+  \item \textbf{VL-JEPA 语义预测}：冻结 V-JEPA 2 视觉编码器。预测器由 Llama-3.2-1B 的最后 8 层初始化，可训练参数约 4.9 亿，训练目标是预测目标文本的语义嵌入\cite{chen2026vljepa}。
+\end{itemize}
+
+这一步使 JEPA 从纯粹的“物理预测器”扩展为“能理解人类指令的具身大脑”，为后续的视觉-语言-动作（VLA）模型奠定了基础。
+
+\subsection{驾驶规划加速：AD-E2E-JEPA}
+
+V-JEPA 2-AC 的规划实验在真机 Franka 机械臂上进行。LeWM 的结果来自 PushT、Two Rooms 等仿真任务。AD-E2E-JEPA 把 JEPA 世界模型放到 NAVSIM 的驾驶规划评测中\cite{dauner2024navsim}。论文指出，已有 JEPA 世界模型要么规划准确但计算昂贵，要么计算高效但不足以规划；其中 DINO-WM 与 JEPA-WM 的单场景规划耗时超过一分钟\cite{zhu2026ade2ejepa}。
+
+AD-E2E-JEPA 提出了一种基于冻结 DINOv3 编码器的极速架构：
+\begin{itemize}
+  \item \textbf{可学习 Patch 投影器}：在冻结编码器后加入两个步长为 $2\times2$ 的卷积层，将 Patch 数量压缩 16 倍，嵌入维度从 1024 降到 256。这大幅减少了后续规划的搜索空间。
+  \item \textbf{逐 Patch SIGReg}：在潜空间的每个 Patch 位置和时间步上分别施加 SIGReg 防坍缩，替代了传统的全局 EMA，使轻量级的投影器也能稳定训练。
+\end{itemize}
+这一设计将 8 帧 rollout、256 候选轨迹的规划时间压缩到了 \textbf{0.8 秒}，实现了约 \textbf{100 倍的推理加速}。在 NAVSIM v2 自动驾驶基准上，完整测试集、256 个候选时达到 67.3 EPDMS；8192 个候选时达到 72.9 EPDMS，且自监督预训练的投影器将下游模仿学习性能从 80.2 提升到了 85.4 EPDMS\cite{zhu2026ade2ejepa,cao2025navsimv2}。这些分数来自 NAVSIMv2 的 navtest stage-1。评测在录好的驾驶日志上做伪仿真，背景车辆沿记录轨迹行驶。
+
+\begin{note}
+\textbf{名词解释：EPDMS（Extended Predictive Driver Model Score）}。
+自动驾驶领域的一种综合评测指标，它不仅看车辆是否发生碰撞，还会综合考量行驶的舒适度、是否遵守交通规则、是否偏离车道以及到达目的地的效率等。分数越高，代表驾驶策略越接近熟练人类驾驶员。
+\end{note}
+
+\subsection{持续适应：AdaJEPA}
+
+即使是加速后的 JEPA，面对真实世界中非平稳的动态变化（如光照改变、雨雪天气、轮胎摩擦力变化），预训练完成后被冻结的权重依然会逐渐失效。当环境动力学发生偏移时，固定参数的模型会产生失准的预测，进而导致规划失败。
+
+AdaJEPA（2026）在模型预测控制（MPC）的闭环中引入了\textbf{测试时自适应（Test-Time Adaptation, TTA）}机制\cite{wang2026adajepa}。其工作流程如下：
+\begin{enumerate}
+  \item \textbf{规划与执行}：利用当前世界模型进行规划，并执行动作序列的第一段。
+  \item \textbf{在线自监督}：将执行后真实观测到的状态作为自监督信号，对世界模型的\textbf{预测器最后一层 Transformer 和编码器头部}进行在线参数更新。
+  \item \textbf{重新规划}：基于更新后的自适应模型进行下一步规划。
+\end{enumerate}
+
+\begin{note}
+\textbf{名词解释：测试时自适应（Test-Time Adaptation, TTA）}。
+传统的模型在训练结束后参数就被“冻结”了。TTA 允许模型在推理阶段根据新观测更新部分参数。AdaJEPA 用下一帧预测作为自监督信号，在交互过程中更新编码器与预测器的最后若干层，以适应当前动力学变化。
+\end{note}
+
+实验表明，在环境动力学变化、视觉扰动等场景下，AdaJEPA 仅需每个重规划步执行\textbf{一次梯度步}（学习率分别为 $5\times10^{-4}$ 和 $1\times10^{-5}$），就能显著提升预测精度与规划成功率\cite{wang2026adajepa}。这使 JEPA 从“静态的世界模型”正式走向了“持续学习的智能体”。
+
+\section{动作条件 JEPA：规划与决策的统一视角}
+
+动作条件 JEPA 世界模型 $s_{t+1} = \mathrm{Pred}(s_t, a_t)$ 的核心价值，在于它能支持智能体在“脑海”中进行未来推演。在标准的模型预测控制（MPC）框架下，给定当前状态表征 {}{$s_t$} 和目标表征 {}{$s_g$}，规划的目标是找到最优动作序列 $a_{t:t+H-1}$，使预测的未来尽可能接近目标。
+
+然而，JEPA 的预测器是一个高度非线性的黑盒，我们无法直接通过解析式反推出应该采取什么动作。如何从海量的动作组合中搜索出通往目标的路径？这就像是让一个智能体在没有地图的迷宫中寻找出口。本节将沿着这一挑战的演进脉络，系统梳理 6 种代表性的 JEPA 规划范式（如表~\ref{tab:jepa-planning-comparison} 所示）。
+
+\begin{table}[htbp]
+  \caption{JEPA 规划方法的统一比较与演进}
+  \label{tab:jepa-planning-comparison}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.18\textwidth}p{0.20\textwidth}p{0.22\textwidth}p{0.14\textwidth}}
+  \toprule
+  \textbf{面临的挑战} & \textbf{规划方法} & \textbf{目标/代价形式} & \textbf{核心解决思路} & \textbf{代表工作} \\
+  \midrule
+  如何在迷宫中找方向？ & 潜在距离规划 & \(L_1\) 距离 & 采样尝试，靠近目标 & V-JEPA 2-AC \\
+  直线遇到障碍怎么办？ & 值引导规划 & 塑造后的准距离 & 学习代价，避开死胡同 & Destrade et al. \\
+  迷宫太大怎么拆解？ & 层次化（H-JEPA） & 各层自动子目标 & 拆分任务，分步执行 & H-JEPA, FF-JEPA \\
+  预测近不等于走得到？ & 决策对齐（D-JEPA） & 从结果学到的序数 & 用真实执行纠正假象 & D-JEPA \\
+  盲试采样太慢怎么办？ & 梯度规划 & 可微梯度 & 注入随机性，直接求导 & GRASP \\
+  长时预测违背物理怎么办？ & 物理约束规划 & 哈密顿能量面 & 引入物理定律，拒绝瞬移 & LeHami \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{目标条件潜在距离规划}
+
+面对未知的迷宫，最直观的策略是“蒙眼乱撞，择优录取”。这就是\textbf{目标条件潜在距离规划}（Goal-Conditioned Latent Distance Planning）。算法在每个控制步首先从高斯分布中随机采样数百条候选动作序列，将它们送入 JEPA 预测器得到对应的未来轨迹；随后，计算每条轨迹末端表征与目标表征 \(s_g\) 的 \(L_1\) 距离，对应论文式 (5) 的 \(\|P(a)-z_g\|_1\)；最后，挑出距离最近的那批“精英”动作，微调其分布后再次尝试。这个迭代采样的过程就是著名的交叉熵方法（CEM）。
+
+\begin{note}
+\textbf{名词解释：交叉熵方法（CEM, Cross-Entropy Method）}。
+CEM 是一种无梯度的优化算法。它通过不断生成随机解，保留表现最好的一小部分（精英），并根据精英解的特征去更新下一轮采样的概率分布，最终逼近最优解。V-JEPA 2-AC 就使用了 800 个样本、10 次迭代的 CEM 来完成零样本规划。
+\end{note}
+
+这种范式极简且通用（如 V-JEPA 2-AC\cite{assran2025vjepa2} 和 DINO-WM\cite{zhou2024dinowm} 所示），但它存在一个致命的“直线思维”缺陷：如果目标在墙后，表征空间中的直线距离确实很近，但实际物理距离却需要绕一大圈。盲目追求距离最小化，往往会规划出“穿墙而过”的非法轨迹。
+
+\subsection{值引导规划}
+
+为了让智能体知道“两点之间直线不一定最短”，Destrade 等人\cite{destrade2026value}提出了\textbf{值引导规划}（Value-Guided Planning）。他们不再让模型直接使用原始的欧氏距离，而是利用强化学习的时序差分（TD）信号，专门去“重塑”JEPA 的表征空间。
+
+在这个被重塑的空间中，两点之间的\textbf{准距离}（Quasimetric）被强制逼近真实的物理到达代价：墙两边的距离会被拉得无限大，而绕墙通道的距离则变短。这样，当 CEM 再次进行采样时，它就能自动避开“伪捷径”，优先选择那些真正能走通的物理路径。
+
+\subsection{层次化与无目标规划}
+
+即使有了准确的准距离，如果面对的是需要走上千步的超大迷宫，单层 CEM 采样的计算量依然会面临组合爆炸。人类面对大迷宫时，会先看地图找大区（如“先走到北区”），再找具体门牌。
+
+\textbf{H-JEPA}（Hierarchical JEPA）\cite{zhang2026hjepa}正是采用了这种思路。它堆叠了多个 JEPA 模块：高层网络预测时间跨度大，负责规划“宏观路线”（子目标）；底层网络跨度小，负责“避开小台阶”（局部控制）。更重要的是，H-JEPA 是端到端联合训练的，高层不需要人工标注子目标，会在训练中自动学会放弃细节，只抽象出关键位置。实验证明，在复杂的 Visual AntMaze 迷宫中，三层 H-JEPA 的成功率（73\%）远超单层（18\%）。
+
+而对于“整理房间”这种没有明确静态目标的开放任务，\textbf{FF-JEPA}\cite{masip2026ffjepa} 提出了另一种层次思路：让一个无动作的规划器自己设想下一步的子目标，再驱动具体动作去执行，从而摆脱了对目标图像 {}{$s_g$} 的依赖。
+
+\subsection{决策对齐规划}
+
+通过上述方法，模型的预测已经非常准确了，但“预测得准，不等于决策得好”。设想模型预测左边距终点 10 米，右边 15 米，于是选择了左边。结果左边是一个会导致任务失败的陷阱。这种现象被称为\textbf{决策局部预测差距}（Decision-Local Prediction Gap）。
+
+为了弥补这一差距，\textbf{D-JEPA}\cite{liu2026djepa} 引入了序数证据学习。它不再盲目相信绝对距离，而是记录实际执行的经验：“虽然左边看起来近，但右边才是真正能活下来的路”。通过比较不同动作的真实执行结果，D-JEPA 在最关键的岔路口强行修正了表征几何，让真正可执行的路径在空间中变得更近。
+
+\subsection{梯度规划}
+
+无论是上述哪种方法，基于采样的“盲试”在长序列中依然太慢。既然 JEPA 是神经网络，能不能像训练模型一样，直接用反向传播的梯度来优化动作序列？\textbf{GRASP}\cite{psenka2026grasp} 正是这一思路的产物。
+
+为了解决自回归序列中梯度难以传播的问题，GRASP 采用了一种叫“轨迹提升”的技巧，将所有时间步的状态并行化。它在状态演化中直接注入随机性以促进探索，并且\textbf{仅通过动作梯度反向传播，而不对脆弱的状态梯度进行反向传播}，避免了穿过高维视觉模型时的梯度消失。这让规划从“盲试”变成了“看着导航走”，在长程任务中实现了数量级的提速。
+
+\subsection{物理约束规划}
+
+最后，无论采样还是求导，纯数据驱动的神经网络在长距离预测中都会累积误差。原本该落地的苹果，模型可能预测它“越飘越高”，甚至凭空穿墙。这违背了基本的能量守恒。
+
+2026 年的 \textbf{LeHami}\cite{yalovetzky2026lehami} 把 JEPA 潜空间强制划分为“位置”和“动量”，并且让网络不再直接预测下一帧，而是预测系统的总能量（哈密顿函数）。在推理时，它用\textbf{辛积分}（Symplectic Integration）推进潜状态，每一步保持相空间体积守恒。
+
+\begin{note}
+\textbf{名词解释：辛积分（Symplectic Integration）}。
+普通神经网络更新就像用笔在屏幕上画圆，总会画歪（能量衰减或爆炸）。而辛积分是一种专门针对物理系统的特殊数值计算方法，它无论转多少圈，齿轮之间的咬合关系（相空间体积）绝对不变。辛积分每一步保持辛结构和相空间体积。对守恒的哈密顿系统，能量误差有界，不会随步数一直增大。LeHami 的逐步保证是辛结构和相空间体积；有驱动时，控制器会做功，能量随之改变。
+\end{note}
+
+在这一框架下，规划沿学到的哈密顿量推进潜状态，每一步保持相空间体积。同期提出的 \textbf{Hamiltonian JEPA}\cite{zoabi2026hamiltonian} 进一步引入了摩擦力和马达推力等能量交换机制，使这种物理约束规划不仅能跑在抽象的迷宫中，还能精准部署到真实的机器臂控制中。
+
+
+\section{变分 JEPA：概率化预测与贝叶斯滤波}
+
+在此前介绍的 JEPA 架构中，无论是图像掩码预测还是动作条件规划，其预测器输出的都是一个\textbf{确定的点}（Deterministic Point）。然而，真实物理世界充满了不确定性：路面可能突然结冰，行人可能随机转向。如果模型只输出一个确定的预测（例如“下一帧的位置是 (x, y)”），它就完全掩盖了“各种可能发生的结果及其概率”的分布信息。在充满随机性的环境中，基于单一确定点的规划往往会导致灾难性的失败。
+
+为了弥补这一缺陷，2026 年 Huang 提出了变分 JEPA，原文称为 VJEPA（Variational JEPA）\cite{huang2026vjepa}。VJEPA 与第 6.2--6.3 节的 V-JEPA（Video JEPA）不是同一项工作。V-JEPA 做视频表征学习；VJEPA 把预测器从点估计换成概率分布，并由此联系贝叶斯滤波。
+
+\subsection{从确定性预测到概率预测}
+
+I-JEPA 常用 $L_2$，V-JEPA 使用 $L_1$。标准 JEPA 使用确定性回归目标，即预测器输出一个确定的表征向量。$L_2$ 回归对应条件概率分布的\textbf{均值}，$L_1$ 回归对应条件概率分布的\textbf{中位数}。但在复杂的物理系统中，未来的状态往往是\textbf{多模态的}（Multimodal，即存在多个完全不同的可能走向）。例如，一个十字路口的车辆，下一秒要么直行，要么左转，而基于 L2 损失的模型往往预测出一个位于两者之间的“居中状态”（即一半直行、一半左转），这在物理上是完全不存在且极其危险的。
+
+VJEPA 的核心创新在于：用\textbf{变分分布}学习未来潜在状态的概率分布，而非确定性的点预测。它不再预测“下一帧是什么”，而是预测“下一帧可能是什么的分布”。
+
+\begin{note}
+\textbf{名词解释：变分推断（Variational Inference）与 KL 散度}。
+在统计学中，要精确求出“在给定观测下，未来状态的概率分布”（即后验分布），往往需要对极高维的空间进行复杂的积分运算，这在计算上是不可行的（即不可解）。变分推断的做法是：我们找一个相对简单的分布族（比如高斯分布），通过优化其参数（均值和方差），让这个简单分布尽可能去“模拟”那个不可解的真实分布。而衡量两个分布有多像的标尺，就是 \textbf{KL 散度}（Kullback-Leibler Divergence）。
+\end{note}
+
+具体而言，VJEPA 学习一个预测分布 $p_{\phi}(Z_T \mid Z_C, \xi_T)$，其训练目标结合了预测似然和 KL 正则化：
+\begin{equation}
+   \label{eq:vjepa-objective}
+   \mathcal{L}_{\text{VJEPA}} = \mathbb{E}_{Z_T\sim q}\left[-\log p_{\phi}(Z_T \mid Z_C, \xi_T)\right] + \beta\,\mathrm{KL}\left( q(Z_T \mid x_T) \parallel p(Z_T) \right).
+\end{equation}
+\noindent{}
+
+论文把式~\eqref{eq:vjepa-objective} 称为正则化负对数似然。第一项对目标表征 \(Z_T\) 的采样取期望，让预测分布 \(p_{\phi}(Z_T\mid Z_C,\xi_T)\) 在结构条件 \(\xi_T\) 下拟合目标表征；第二项用 KL 把目标编码器给出的 \(q(Z_T\mid x_T)\) 拉向固定先验 \(p(Z_T)\)。其中 \(Z_T\) 是目标表征，\(Z_C\) 是上下文表征，\(x_T\) 是目标观测。通过这种方式，VJEPA 实现了\textbf{预测信息的瓶颈效应}，在预测损失应用之前，那些对未来预测无关的干扰信息（即高方差噪声）已经被过滤掉了\cite{huang2026vjepa}。同时，VJEPA 在反向传播时采用了\textbf{重参数化技巧}（Reparameterization Trick），使得采样过程可微，从而允许端到端训练。
+
+\subsection{与贝叶斯滤波的深层联系}
+
+VJEPA 最重要的理论贡献，在于它建立了一条从 JEPA 到经典控制理论（贝叶斯滤波）的数学桥梁。在传统的机器人学中，处理不确定性主要依赖卡尔曼滤波或粒子滤波；而 VJEPA 证明了，在线性高斯等限制条件下，VJEPA 的预测步可与卡尔曼滤波的预测步相对应。
+
+在部分可观测马尔可夫决策过程（POMDP）中，智能体无法直接知道环境的真实状态 $x_t$，只能根据观测 $o_t$ 维护一个信念状态（Belief State）。Huang 证明了：\textbf{VJEPA 的潜在变量 $z_t$ 可以作为最优控制的充分信息状态}，而完全不需要像生成式模型那样重建原始像素\cite{huang2026vjepa}。
+
+\begin{note}
+\textbf{名词解释：预测状态表征（PSR, Predictive State Representation）与信念状态（Belief State）}。
+信念状态是指智能体对当前环境真实状态的一个“概率信任度”（例如：有 80\% 的概率门是开着的，20\% 是关着的）。而 PSR 进一步指出，如果一种表征能够以任意精度预测未来的观测序列，那么这种表征就包含了决定未来的一切信息。VJEPA 证明了它的潜变量满足 PSR 的性质，这意味着 JEPA 不仅是在“压缩图像”，而是在真正地刻画环境的动力学本质。
+\end{note}
+
+在线性高斯假设下，VJEPA 的预测器可以完美退化为卡尔曼滤波（Kalman Filter）的预测步骤。卡尔曼滤波分为“预测”（根据物理模型推测下一步）和“更新”（根据实际观测纠正推测）两步。预测步对应 \(p(z_{t+1}\mid z_t)\)。更新步把新观测并入信念，对应目标编码器 \(q(z\mid o)\)：编码器从观测得到潜在表征。观测矩阵 \(H\) 把隐状态映成观测，对应可选的观测模型 \(p(o\mid z)\)。
+
+\begin{table}[htbp]
+  \caption{变分 JEPA 与卡尔曼滤波的对应关系}
+  \label{tab:vjepa-kalman}
+  \centering
+  \small
+  \begin{tabular}{p{0.20\textwidth}p{0.32\textwidth}p{0.32\textwidth}}
+  \toprule
+  \textbf{概念} & \textbf{卡尔曼滤波} & \textbf{变分 JEPA} \\
+  \midrule
+  状态 & 隐状态 $x_t$ & 潜在表征 $z_t$ \\
+  状态转移 & 线性矩阵 $A$ & 神经网络预测器 \\
+  观测模型 & 线性矩阵 $H$ & 可选的 \(p(o\mid z)\) \\
+  更新步骤 & 用新观测纠正信念 & 目标编码器 \(q(z\mid o)\) \\
+  预测步骤 & $x_{t+1}^- = A x_t$ & \(p(z_{t+1}\mid z_t)\) \\
+  不确定性 & 协方差矩阵 $P$ & 预测分布 $p_{\phi}$ \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{BJEPA 与专家乘积}
+
+在 VJEPA 的基础上，Huang 进一步提出了 \textbf{BJEPA}（Bayesian JEPA），引入了模块化的先验来应对零样本任务迁移和约束满足问题。传统的端到端模型在遇到全新规则（如“前方 10 米内不能有积水”）时，必须重新收集数据并微调参数；而 BJEPA 提供了一种无需重新训练即可注入的模块化约束。
+
+\begin{note}
+\textbf{名词解释：专家乘积（Product of Experts, PoE）}。
+传统的模型融合（如集成学习）通常是将多个模型的预测结果进行加权平均（Sum of Experts）。而专家乘积是指，将多个独立专家给出的概率分布“相乘”并重新归一化。BJEPA 把动力学专家和约束专家的密度相乘，再除以归一化常数：\(p(z)\propto p_{\text{动力学}}(z)\,p_{\text{约束}}(z)\)。两个专家都给出高密度的潜状态，才会在乘积里保留下来。
+\end{note}
+
+BJEPA 将预测信念分解为学习到的动力学专家（来自预训练的 VJEPA）和模块化先验专家（由用户临时设定）。当面临一个全新的任务约束时，动力学专家不需要重新训练，只需将一个新的“约束先验”作为一个专家，通过 Product of Experts 与动力学专家相乘。例如，在潜空间中，安全专家会给所有靠近障碍物的表征赋予极低的概率，相乘后的联合分布在规划时就会自动避开这些区域，从而在零样本情况下实现目标约束满足和任务迁移。
+
+实验表明，VJEPA 和 BJEPA 成功地过滤掉了导致生成式基线表征坍塌的高方差干扰因素，为 JEPA 在随机控制、多模态轨迹预测和约束强化学习中的应用开辟了新的可能\cite{huang2026vjepa}。
+
+
+\section{JEPA 的扩展：架构变体、多模态融合与开源工具}
+
+JEPA 作为一个极具生命力的理论框架，其核心思想（在表征空间中预测）正在被学术界向各个维度进行拓展。本节将梳理 JEPA 生态的前沿演进，包括它如何复用强大的预训练视觉模型（DINO-WM），如何与多模态大模型结合（ThinkJEPA、VL-JEPA），如何通过架构创新处理复杂的物理不变性与时序依赖（seq-JEPA、LoopWM），以及开源社区如何通过轻量级工程栈（EB-JEPA）大幅降低 JEPA 的复现门槛。
+
+\subsection{特征复用扩展：DINO-WM 与零样本规划}
+
+标准的 JEPA 需要从头开始训练视觉编码器。2025 年 ICML 发表的 \textbf{DINO-WM} 提出了一种极具性价比的“捷径”：既然 DINOv2\cite{oquab2024dinov2} 已经在海量图像上学会了强大的空间理解能力（如物体检测、语义分割），为什么不直接把它当作 JEPA 的编码器呢？
+
+DINO-WM 冻结 DINOv2，在它的 Patch 特征上训练\textbf{动作编码器和转移模型}\cite{zhou2024dinowm}。由于不需要从零学习视觉表征，DINO-WM 仅需在离线收集的行为轨迹上进行轻量级微调，就能在六个复杂环境（如迷宫、多粒子推动）中实现\textbf{零样本行为规划}。
+
+\begin{note}
+\textbf{名词解释：特征复用与零样本规划（Zero-shot Planning）}。
+DINO-WM 先在该环境的离线轨迹上训练动力学。测试时给出当前观测和目标图像，模型搜索一段动作序列去到达这个目标。换一个目标不必重新训练，也不需要奖励信号或专家演示。DINOv2 提供冻结的空间特征，预测器在这些特征上推演动作的后果。
+\end{note}
+
+DINO-WM 的局限在于，DINOv2 的特征并不是专门为动力学预测优化的，可能包含过多静态外观信息。但它的成功证明了 JEPA 框架的普适性，任何高质量的表征空间都可以无缝接入 JEPA 的预测范式中。
+
+\subsection{从视觉到多模态：ThinkJEPA 与 VL-JEPA}
+
+为了克服纯视觉 JEPA 缺乏常识的弱点，\textbf{ThinkJEPA} 提出让视觉语言模型（VLM）作为预测的引导者。由于直接让 VLM 去预测密集的视频帧计算成本极高且容易产生幻觉，ThinkJEPA 设计了一种双时间路径架构\cite{zhang2026thinkjepa}：
+\begin{itemize}
+  \item \textbf{密集 JEPA 分支}：以极高的频率处理视频帧，捕捉细粒度的运动学和交互线索；
+  \item \textbf{VLM 思考者分支}：以较低的频率处理画面，提供长时程上下文、实体识别和语义引导。
+\end{itemize}
+
+\begin{note}
+\textbf{名词解释：密集与稀疏采样（Dense vs. Sparse Sampling）}。
+在视频处理中，密集采样是指逐帧读取（如每秒 30 帧），精确但数据量大；稀疏采样是指隔几秒抽一帧（如每秒 2 帧），数据量小，但足以让大模型理解宏观场景。ThinkJEPA 让“快系统（JEPA）”跑密集数据，让“慢系统（VLM）”看稀疏数据，兼顾了物理精度与语义深度。
+\end{note}
+
+与 ThinkJEPA 引入大模型引导不同，\textbf{VL-JEPA} 走的是非自回归的视觉语言对齐路线。传统的视觉语言模型通常逐个 Token 生成文本描述，而 VL-JEPA 将 JEPA 范式用于视觉语言建模，它\textbf{非自回归地预测目标文本的语义嵌入}\cite{chen2026vljepa}。这种做法在相同训练设置下消耗更少参数、收敛更快，并原生支持选择性解码，为跨模态表征学习提供了一条全新的轻量化路径。
+
+\subsection{架构创新：seq-JEPA 与 LoopWM}
+
+除了引入外部模型，研究者还在探索如何通过架构自身的归纳偏置来处理复杂的物理不变性。\textbf{seq-JEPA} 提出了一种基于动作条件序列预测的架构，通过 Transformer 的归纳偏置，强制模型学习\textbf{架构上分离的两种表征}：一部分负责等变性任务（如预测相对位置的变化），另一部分负责不变性任务（如识别物体类别）\cite{ghaemi2025seqjepa}。
+
+\begin{note}
+\textbf{名词解释：不变性（Invariance）与等变性（Equivariance）}。
+\textbf{不变性}是指输入变化时输出保持不变（例如不管猫在画面左边还是右边，分类结果都是“猫”）。\textbf{等变性}是指输出随输入按相同规律变化（例如画面旋转 90 度，检测框也跟着旋转 90 度）。在预测物理世界时，分离这两者是实现稳健泛化的关键。
+\end{note}
+
+另一条优化架构的路线则致力于打破参数瓶颈。\textbf{LoopWM}（Looped World Models）是首个将循环 Transformer 架构引入世界建模的方法\cite{lu2026loopwm}。它通过参数共享的 Transformer 块，在处理每一步预测时反复迭代精炼潜在状态。遇到复杂物理交互时，自动增加计算深度；遇到简单直线运动时，只需少次迭代。通过这种按需分配算力的方式，它实现了高达 100 倍的参数效率提升。
+
+\subsection{工程基建：EB-JEPA 开源库}
+
+理论若难以复现，便无法推动领域发展。2026 年，LeCun 团队将 EB-JEPA 的定位升级为\textbf{“轻量化工程实现”}，旨在解决早期 JEPA 架构过于厚重、限制通用硬件复现的痛点\cite{terver2026ebjepa}。
+
+EB-JEPA 提供了模块化、自包含的 PyTorch 实现，所有示例都可以在单张消费级 GPU 上数小时内完成训练。其覆盖范围包括：图像自监督学习（CIFAR-10）、视频预测，以及动作条件世界模型（论文报告，在墙和门随机放置的 Two Rooms 导航中，动作条件视频 JEPA 配合 MPPI 的规划成功率是 \(97\pm 2\%\)）。它与 Rectified LpJEPA、GRASP 等共同构成了 2026 年 JEPA 走向广泛工程落地的全栈技术栈。
+
+\begin{table}[htbp]
+  \caption{JEPA 架构变体、多模态融合与工具总结}
+  \label{tab:jepa-variants}
+  \centering
+  \small
+  \begin{tabular}{p{0.12\textwidth}p{0.18\textwidth}p{0.24\textwidth}p{0.24\textwidth}p{0.10\textwidth}}
+  \toprule
+  \textbf{类别} & \textbf{方法} & \textbf{核心创新} & \textbf{关键能力} & \textbf{年份} \\
+  \midrule
+  特征复用 & DINO-WM & DINOv2 特征预测 & 零样本行为规划 & 2025 \\
+  多模态/语言 & ThinkJEPA & VLM 引导稀疏语义 & 长时程鲁棒操作预测 & 2026 \\
+  多模态/语言 & VL-JEPA & 非自回归语义嵌入预测 & 视觉-语言高效对齐 & 2026 \\
+  架构与效率 & seq-JEPA & 架构归纳偏置 & 不变-等变表征分离 & 2025 \\
+  架构与效率 & LoopWM & 循环 Transformer & 100 倍参数效率 & 2026 \\
+  工具与基建 & EB-JEPA & 轻量化工程实现 & 单 GPU 数小时可复现 & 2026 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\section{JEPA 的边界：外部关系与评测视角}
+
+在深入探讨了 JEPA 的内部架构与规划算法后，我们需要将其放回更广阔的人工智能版图中。JEPA 并非孤立存在，它既有自己明确的适用边界（不适合做什么），也需要与 LLM、SSM 等前沿架构融合才能发挥最大价值。本节将厘清这些内外的关系，并给出专门针对 JEPA 的评测视角。
+
+\subsection{JEPA 与生成式路线：为何不生成像素反而是优势？}
+
+JEPA 与第 4章的 RSSM、第 5章的视频生成（如 Sora）的根本分歧，在于\textbf{预测空间的选择}。
+\begin{itemize}
+  \item \textbf{RSSM} 在紧凑的潜在空间中预测，但它的表征学习严重依赖于对原始像素的重建；
+  \item \textbf{视频生成} 直接在像素或 Token 空间中预测未来，视觉保真度极高，但计算成本巨大；
+  \item \textbf{JEPA} 则在纯粹的\textbf{抽象表征空间}中进行预测。它既不重建像素，也不生成显式的 Token。
+\end{itemize}
+
+这种“放弃像素生成”的设计，在追求高保真视频合成的场景中是劣势，但在需要物理推理的具身智能场景中，却是一个巨大的优势。
+
+\begin{note}
+\textbf{名词解释：分布外泛化（OOD, Out-of-Distribution）与伪相关（Spurious Correlation）}。
+生成式模型在训练时，为了最小化像素误差，往往会“记住”训练集里的大量纹理和光影细节（例如“阳光总是照在杯子的左侧”）。一旦环境发生微小改变（如光照变暗），模型为了满足像素重建的要求，就会产生严重的“幻觉”。而 JEPA 强制丢弃了这些底层像素细节，只保留物体位置、速度等物理结构的特征，这使得它在面对未见过的环境时，具有更强的分布外泛化能力。
+\end{note}
+
+正如第 6.1 节 LeJEPA 定理所写，只有在潜变量独立、高斯、平稳加性噪声这些前提下，对齐加 SIGReg 才保证线性可识别。I-JEPA、V-JEPA 和 V-JEPA 2 使用 EMA 和停止梯度，并不自动落在这一定理的训练设定里。因此，JEPA 的边界非常清晰：它更适合需要高效在线规划的具身任务，但并非在所有条件下都优于其他路线。
+
+\subsection{JEPA 与 LLM 融合的三个层次：跨越模态与决策的鸿沟}
+
+当前，将 JEPA 的物理直觉与大型语言模型（LLM）的语义推理能力结合，是通向通用具身智能的关键。二者的融合并非一蹴而就，而是跨越了三个维度的鸿沟：
+
+\begin{table}[htbp]
+  \caption{JEPA 与 LLM 融合的三个层次}
+  \label{tab:jepa-llm-layers}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.30\textwidth}p{0.24\textwidth}p{0.14\textwidth}}
+  \toprule
+  \textbf{融合层次} & \textbf{核心技术挑战} & \textbf{代表工作} & \textbf{本书覆盖} \\
+  \midrule
+  表征对齐 & 如何克服视觉高维特征与文本一维 Token 之间的模态鸿沟？ & V-JEPA 2 + LLM, VL-JEPA & 第 6.3, 6.6 节 \\
+  VLM 引导预测 & 如何平衡大模型的“慢思考”与 JEPA 的“快预测”？ & ThinkJEPA & 第 6.6 节 \\
+  决策层融合 & 如何将世界预测转化为高频、连续的动作控制？ & WorldVLA, WAM & 第 10章展开 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+前两个层次（表征与预测）是 JEPA 自身能力的向外延伸。而在第三个层次（决策层融合）中，大语言模型不再仅仅是个“旁白”，而是直接输出动作指令。这涉及到复杂的闭环控制与真实物理部署，是 World Action Model（WAM）的核心议题，第10章再展开。
+
+\subsection{JEPA 与 SSM、WAM 的衔接：突破算力与控制的瓶颈}
+
+在向长时序演进方面，JEPA 可以很好地与第 7章的 SSM（状态空间模型）相衔接。当前主流的 JEPA（如 V-JEPA）依然使用 Transformer 作为骨干网络，其计算复杂度随序列长度呈 \(O(N^2)\) 爆炸。然而，世界模型往往需要预测数百上千步的未来，将具有 \(O(N)\) 线性复杂度的 SSM 作为 JEPA 的骨干网络，可以使模型在保持长程记忆的同时，极大地降低显存消耗。
+
+在向动作生成演进方面，JEPA 天然具备与第 10章的 WAM（World Action Model）融合的潜力。JEPA 本质上是一个“观察者”，它负责回答“如果我向左走，世界会变成什么样”；而 WAM 则是一个“行动者”，它直接将未来的演化与动作生成合二为一。在许多前沿的 WAM 架构中，其内部负责预测未来的模块，正是直接使用了 JEPA 的潜在空间预测损失进行预训练的。
+
+\subsection{JEPA 特有评测提示与 L0-L7 映射}
+
+由于 JEPA 根本不输出像素，传统的视觉评测指标（如 FID、PSNR 甚至 SSIM）对 JEPA 而言是彻底失效的。用像素相似度评价不输出像素的模型，指标与任务并不匹配。因此，评估一个 JEPA 模型是否优秀，必须采用针对其特性的专门维度。
+
+第 13章将统一提出世界模型的 L0-L7 评测阶梯，本节提前梳理 JEPA 的专属评测重点及其映射：
+
+\begin{note}
+\textbf{名词解释：线性探测（Linear Probing）}。
+这是自监督学习中最常用的评测方法。由于 JEPA 不输出分类结果，我们怎么知道它学到的特征有没有用？做法是：冻结 JEPA 的整个网络参数，只在其提取的特征之上，训练一个极其简单的线性分类器（仅有一层全连接层）。如果这个简单的分类器能达到很高的准确率，说明 JEPA 已经真正学到了线性可分的语义信息，而不是一堆毫无意义的乱码。
+\end{note}
+
+\begin{itemize}
+  \item \textbf{特征预测误差（对应 L1-L2）}：预测表征与目标表征在潜空间的距离。这是基础，但可能会被“过度平滑”的假象欺骗。
+  \item \textbf{线性探测准确率（对应 L2）}：检验表征是否坍塌、是否保留了高价值的语义属性。
+  \item \textbf{物理“惊讶度”（对应 L3）}：给 JEPA 输入如“苹果向上掉落”的反物理视频，观测其预测误差是否出现爆发式飙升。这是检验其是否真正理解物理规律的试金石。
+  \item \textbf{零样本规划成功率（决策效用证据）}：在全新的环境中，直接利用 JEPA 潜空间进行 CEM 搜索，检验智能体最终完成任务的规划效用。若进一步用世界模型改进策略并报告性能增益，才对应 L7。
+  \item \textbf{坍塌诊断指标（前置门槛）}：在跑上述任何指标前，必须先检测特征的有效秩和方差。一旦发生表征坍塌（如所有特征趋同），后续的评测都不再具有任何意义。
+\end{itemize}
+
+通过这种映射可以发现，JEPA 的评测直接跃过了“生成好不好看”的 L0 级别，主要集中在 L1-L3（表征与物理语义）以及规划效用这类决策证据。在阅读后续章节时，读者可以带着这把尺子，客观衡量各种 JEPA 变体在真实任务中的效用。
+
+\section{生成式与预测式路线对比及 JEPA 的局限}
+
+经过本章的探讨，我们可以看到 JEPA 并非横空出世的孤立框架，而是与第 4章的潜在状态模型、第 5章的视频生成模型并驾齐驱的第三条技术路线。本节将对这三条路线进行系统对比，揭示 JEPA 在物理泛化和工程效率上的独特优势，同时客观分析其当前面临的核心局限。
+
+\subsection{预测空间与路线对比}
+
+三条路线的根本分歧，在于\textbf{预测发生在什么空间}：
+\begin{itemize}
+  \item \textbf{RSSM/Dreamer}：在紧凑的潜在状态空间预测，但表征学习依赖于对原始图像的“重建”（重建误差提供梯度）；
+  \item \textbf{视频生成（如 Sora）}：在视频压缩网络给出的连续潜空间中生成未来观测，视觉保真度极高；
+  \item \textbf{JEPA}：在纯粹的抽象表征空间中进行预测，其损失函数既不计算像素重建，也不预测离散 Token，而是最小化预测特征与目标特征在数学空间中的距离。
+\end{itemize}
+
+\begin{note}
+\textbf{名词解释：像素重建（Pixel Reconstruction）与表征预测（Representation Prediction）}。
+MAE 必须学会画出每一片树叶的纹理，因为它的训练目标是让重建的画面与原图在像素级别上一致。Sora 先把视频压进连续潜空间，再在压缩潜空间中做扩散生成；输出仍是视频，训练目标并不是像素重建。JEPA 只要求预测出“这是一片树叶”的特征向量。这就好比：像素重建在临摹油画，而 JEPA 在提炼油画的中心思想。前者计算成本高昂且容易被光影细节干扰，后者则直击事物的本质。
+\end{note}
+
+表~\ref{tab:generative-vs-predictive} 详细对比了这三条路线在各个维度上的特性。
+
+\begin{table}[htbp]
+  \caption{生成式与预测式世界模型路线对比}
+  \label{tab:generative-vs-predictive}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.20\textwidth}p{0.24\textwidth}p{0.20\textwidth}p{0.12\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{RSSM/Dreamer} & \textbf{JEPA} & \textbf{视频生成} & \textbf{典型评测} \\
+  \midrule
+  预测空间 & 紧凑潜在空间 & 抽象表征空间 & 像素或压缩潜空间中的观测 & --- \\
+  表征学习 & 重建 + KL 正则 & 联合嵌入预测 + EMA / 停止梯度 & 重建/扩散 & L0--L1 \\
+  动作条件化 & 天然支持 & 动作条件 JEPA & 需显式/潜在动作 & L4 \\
+  长时滚动稳定性 & 中等（误差累积） & 层次化可显著改善 & 弱（自回归发散） & L2, L7 \\
+  物理泛化性 & 较强 & 有理论支撑（高斯条件下） & 弱 & L3 \\
+  数据需求 & 少量交互数据 & 大规模视频 + 少量动作 & 大规模视频 & --- \\
+  反事实规划 & 支持 & 支持（潜在空间 + 梯度） & 有限 & L5--L7 \\
+  主要风险 & 后验坍塌 & 表征坍塌 & 物理不一致 & --- \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{物理泛化性再审视：理论支撑与前提假设}
+
+过去，人们认为 JEPA 物理泛化性强，是因为它“丢弃了无关的纹理细节”。但直到 LeJEPA（第 6.1.3 节）的提出，这种直觉才终于有了严格的数学基石。
+
+LeJEPA 的线性可识别性定理证明：在潜变量独立、转移平稳且噪声可加的世界中，当且仅当潜变量服从高斯分布时，对齐加 SIGReg 能够线性还原潜变量。这意味着，在这些前提下，学到的表征等于真实潜变量的一个正交线性变换 \(Q\in O(n)\)。论文指出，真实潜变量是否服从高斯，无法只凭观测判定；潜变量彼此相关，或落在非欧氏空间时，这一结论是否仍然成立，仍是开放问题。相比之下，Sora 在压缩潜空间中的扩散目标，并不保证其潜空间具有这种结构，它可能只是把物理规律和光影纹理混为一谈。
+
+然而，我们必须客观看待这一优势的\textbf{条件性}：
+\begin{enumerate}
+  \item \textbf{高斯假设的限制}：定理要求世界的潜变量服从高斯分布。虽然这在统计力学中很常见，但现实世界中许多复杂现象（如多模态的岔路口、长尾的稀有事件）并非高斯分布。
+  \item \textbf{干扰编码的风险}：如果预训练视频中的某些固定干扰（如特定的摄像机水印）被编码进了表征，JEPA 的几何结构就会遭到破坏。
+\end{enumerate}
+因此，表~\ref{tab:generative-vs-predictive} 将 JEPA 的物理泛化性标注为“有理论支撑（高斯条件下）”，而非无条件的“绝对最优”。
+
+\subsection{计算效率与工程简化：JEPA 的隐性优势}
+
+2026 年 JEPA 路线最显著的工程信号，是\textbf{“越做越轻”}。生成式路线（如视频扩散）的算力成本是刚性的，因为生成每一帧高分辨率画面都需要大量的去噪步数；而 JEPA 的极简版本，正在把成本压到消费级硬件可承受的范围：
+\begin{itemize}
+  \item \textbf{LeWorldModel（LeWM）}：抛弃了 EMA、预训练和复杂多损失，仅用 1500 万参数，在单张 GPU 上数小时即可完成训练，且规划速度比基础模型快 48 倍。
+  \item \textbf{LeVJEPA}：去掉了 EMA、停止梯度和专用预测器，算力比 V-JEPA 2 降低了 5.6--20.8 倍。
+  \item \textbf{AD-E2E-JEPA}：通过可学习 Patch 投影器和逐 Patch SIGReg，将自动驾驶单场景规划时间压缩至 0.8 秒，实现了 100 倍的推理加速。
+\end{itemize}
+
+这些工作共同表明：JEPA 的竞争力不仅来自“表征预测”这一目标，还来自其\textbf{极高的工程可扩展性}。这种极简的架构非常适合部署在边缘设备（如无人机、家用机器人）上，这是动辄需要云端集群算力的视频生成模型难以企及的。
+
+\subsection{JEPA 的五项局限：模型偏差的特有形态}
+
+尽管 JEPA 展现出巨大潜力，但它并非万能的银弹。目前它仍面临以下五项核心局限：
+
+\begin{enumerate}
+  \item \textbf{表征坍塌风险}：这是 JEPA 训练中最致命的失败模式。虽然 SIGReg 提供了理论保证，但引入稀疏性（如 Rectified LpJEPA 的 RDMReg）会带来稀疏度与性能之间新的权衡。
+  \item \textbf{动作条件化依赖额外数据}：标准 JEPA 是无动作的，要让它具备控制能力（如 V-JEPA 2-AC），必须收集带动作标注的机器人轨迹数据进行后训练。
+  \item \textbf{潜在距离不等于决策效用}：D-JEPA 指出的“决策局部预测差距”表明，预训练表征中的两点欧氏距离，可能只是执行成功的“假代理”（Spurious Proxy）。距离近不代表真能走通。
+  \item \textbf{物理理解受限于高斯假设}：如前所述，LeJEPA 的可识别性严格依赖高斯潜变量假设。对非高斯、高度多模态的真实世界，如何扩展这一理论仍是开放问题。
+  \item \textbf{缺乏像素级生成能力}：JEPA 不生成像素，因此完全不适合需要高保真视觉输出的应用场景（如游戏引擎、影视特效、数据合成引擎）。
+\end{enumerate}
+
+\begin{note}
+\textbf{名词解释：假代理（Spurious Proxy）}。
+在机器学习中，如果我们要优化一个目标 A（如“成功到达终点”），但实际优化的损失函数 B（如“表征空间中的欧氏距离”）并不完全等价于 A，那么 B 就是一个“假代理”。由于 B 很容易被优化（比如让所有特征都坍缩到一个点），模型可能会在 B 上取得极低的损失，但完全无法实现 A。D-JEPA 的出发点正是为了打破这种假代理。
+\end{note}
+
+JEPA 适合高效规划，但不能覆盖高保真视频生成等需求。
+
+
+% ============================================================
+\section{本章小结}
+\label{sec:summary-ch6}
+% ============================================================
+
+本章系统梳理了 JEPA（联合嵌入预测架构）这一世界模型“第三条路线”的完整技术全景。区别于依赖像素重建的 RSSM 和直接生成高维观测的视频生成模型，JEPA 的核心思想是在\textbf{抽象表征空间中进行预测}，从而丢弃与决策无关的底层视觉细节，保留对物理规律和因果推理至关重要的结构信息。
+
+回顾全章，JEPA 的演进脉络可以概括为以下五个维度的突破：
+
+\begin{enumerate}
+  \item \textbf{理论基石}：第 6.1 节指出，JEPA 从 LeCun 的认知架构出发，长期受困于缺乏严格的数学保证。LeJEPA 的线性可识别性定理首次证明了：在定理所列的世界前提下，对齐损失与高斯正则化（SIGReg）使 LeJEPA 能够线性还原潜变量。
+  
+  \item \textbf{架构演进与防坍塌}：第 6.2 节介绍了从 I-JEPA 到 V-JEPA 的扩展，并详细剖析了防坍塌机制的进化。从依赖工程技巧的 EMA 与停止梯度，到具有理论保证的 SIGReg，再到解决梯度消失与尺度耦合问题的 VISReg，以及引入生物稀疏性的 RDMReg。同时，LeVJEPA 实现了视频预训练的去补丁化，C-JEPA 则把预测对象从图像块推进到物体中心表征，为因果推理奠定了基础。
+  
+  \item \textbf{规模化与真实落地}：第 6.3 节展示了 JEPA 走向物理世界的两条分支。V-JEPA 2 通过两阶段训练与密集特征学习（V-JEPA 2.1），实现了机器人的零样本规划；LeWorldModel 则证明了极简、端到端训练的可行性。为了让 JEPA 在真实设备上可用，研究者提出了跨模态对齐（LLM）、百倍加速（AD-E2E-JEPA）以及测试时自适应（AdaJEPA）。
+  
+  \item \textbf{规划与决策}：第 6.4 节建立了一个从“迷宫寻路”演进而来的规划范式树。从最基础的潜在距离采样（CEM），到解决物理不可达的值引导，再到拆解长时程任务的 H-JEPA 层次规划。D-JEPA 纠正了决策局部的预测差距，GRASP 引入了梯度并行提速，而 LeHami 用辛积分推进潜状态，每一步保持相空间体积。对守恒系统，能量误差有界。第 6.5 节的 VJEPA 进一步将点预测升级为概率分布，建立了与贝叶斯滤波的深层联系。
+  
+  \item \textbf{生态边界与评估}：第 6.6 至 6.8 节探讨了 JEPA 与 VLM、SSM 的交叉融合（如 ThinkJEPA、LoopWM），对比了其与生成式路线的优劣。我们认识到 JEPA 具有极高的工程可扩展性（“越做越轻”）与物理泛化优势，但也面临表征坍塌、高斯假设限制以及“潜在距离不等于决策效用”等五项核心局限。
+\end{enumerate}
+
+按第2章的主线，JEPA 最致命的模型偏差是\textbf{表征坍塌}与\textbf{假代理（Spurious Proxy）}。前者让潜态丢失全部信息，后者让表征距离与物理代价错位。诊断指标包括有效秩、特征方差、线性探测、动作-预测互信息，以及 D-JEPA 的决策对齐误差。这些指标构成了评估 JEPA 质量的第一道防线。
+
+\textbf{本章遗留问题与第7章任务。} 本章反复出现“长序列处理成本高”“Transformer 显存爆炸”等问题。第7章将介绍状态空间模型（SSM）。SSM 通过线性复杂度的递归机制，可以在不丢失长程记忆的前提下，替代 Transformer 成为 JEPA 乃至整个序列世界模型的骨干。第7章将回答：SSM 如何兼顾并行训练与递归推理？Mamba 的选择机制如何工作？当 SSM 与 JEPA 结合时，能否实现锁相的长时预测？读者应带着本章的“坍塌诊断”与“长序列限制”阅读第7章，比较递归结构与 Transformer 范式在模型偏差上的不同形态。
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 请用 JEPA 的形式化定义（定义~\ref{def:jepa}）描述一个简单的预测场景，并说明能量函数 \(E(x, y, z)\) 中每个变量的含义。标准 JEPA 与动作条件 JEPA 的关系是什么？
+  \item[\textbf{[基础]}] 为什么 LeCun 认为在像素空间进行预测是“浪费且脆弱的”？请从表征容量和计算成本两个角度分析。
+  \item[\textbf{[基础]}] I-JEPA 的 EMA 目标编码器如何避免表征坍塌？如果去掉 EMA 机制，可能发生什么？请设计一个诊断实验来检测坍塌，并说明你会使用哪些指标（有效秩、特征方差、成对相似度、线性探测、预测误差 vs 常数基线）。
+  \item[\textbf{[基础]}] 后验坍塌与表征坍塌有何区别？第2章的 KL 平衡主要针对哪一种？JEPA 的 EMA 目标编码器主要针对哪一种？
+  \item[\textbf{[基础]}] V-JEPA 的物理直觉能力是如何实现的？请从预测空间选择的角度解释 V-JEPA 为何比像素空间模型更容易学习物理规律，并指出这种“物理直觉”的局限。
+  \item[\textbf{[基础]}] V-JEPA 2 的两阶段训练方法是什么？V-JEPA 2.1 的 Dense Predictive Loss 与 V-JEPA 2 的掩码预测损失有何区别？为什么密集特征学习对机器人任务重要？
+  \item[\textbf{[基础]}] 请用第6.4节的统一框架（表~\ref{tab:jepa-planning-comparison}）比较目标条件潜在距离规划、值引导规划、层次化（H-JEPA）与决策对齐规划（D-JEPA）：它们的目标如何给出、距离/值函数如何学习、规划结构有何不同？
+  \item[\textbf{[基础]}] 什么是决策局部预测差距？D-JEPA 如何解决这一问题？它与单纯的目标条件潜在距离规划有何本质区别？
+  \item[\textbf{[基础]}] 变分 JEPA 如何将 JEPA 从确定性预测扩展到概率预测？其与贝叶斯滤波的联系是什么？
+  \item[\textbf{[基础]}] 请比较 DINO-WM、ThinkJEPA、VL-JEPA、seq-JEPA、LoopWM 和 EB-JEPA 的核心创新，并按“规划决策扩展、多模态与语言引导、架构与效率、工具与复现”四类进行归类。
+  \item[\textbf{[基础]}] 请从预测空间、动作条件化、长时滚动稳定性、物理泛化性、数据需求和反事实规划六个维度，对比 RSSM、JEPA 和视频生成三条路线（表~\ref{tab:generative-vs-predictive}）。
+  \item[\textbf{[思辨]}] JEPA 的主要局限有哪些？请至少列出三项，并说明每项局限对应的可能缓解路径。请重点解释“假代理（Spurious Proxy）”是如何导致规划失败的。
+  \item[\textbf{[思辨]}] LeJEPA 的线性可识别性定理依赖于“潜变量服从高斯分布”的前提。如果现实世界不满足这一前提（例如存在多模态的岔路口），JEPA 会发生什么？这与生成式模型的物理错误有何不同？
+  \item[\textbf{[实现]}] 请实现 I-JEPA mini 训练。比较无正则化、EMA + 停止梯度、SIGReg 三种设置下，特征协方差矩阵的“有效秩（Effective Rank）”随时间的变化。绘制图表，观察哪种设置能够真正防止坍塌，并计算线性探针的准确率。
+  \item[\textbf{[实现]}] 在上题基础上，尝试把数据集换成带动作标签的 MiniGrid。对比“有动作条件”与“无动作条件”时，动作-预测互信息（Action-Pred MI）的差异。尝试移除动作输入，观察模型是否会忽略控制信号，并与第5章“动作响应失效”对照。
+  \item[\textbf{[思辨]}] 假设你要设计一个面向家庭服务机器人的 JEPA 世界模型，你会如何选择预训练目标、动作条件化方式、规划范式和坍塌诊断指标？请给出你的设计思路，并预测它可能出现的失败模式。
+\end{problemset}
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

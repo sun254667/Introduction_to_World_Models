@@ -1,0 +1,105 @@
+% 全书统一符号表
+% 由 main.tex 在 \mainmatter 之后引入。
+
+% ==================== 全书符号表 ====================
+\chapter*{全书统一符号表}
+\addcontentsline{toc}{chapter}{全书统一符号表}
+
+% 使用 longtable 实现跨页，并固定列宽防溢出
+\begin{longtable}{@{} >{\raggedright\arraybackslash}p{4.0cm} >{\raggedright\arraybackslash}p{10.3cm} >{\raggedright\arraybackslash}p{1.5cm} @{}}
+  
+  % ======== 表头设置 ========
+  \caption{全书核心符号说明表} \label{tab:global-symbols-full} \\
+  \toprule
+  \textbf{符号} & \textbf{含义与说明} & \textbf{所在章节} \\
+  \midrule
+  \endfirsthead % 第一页的表头
+  
+  % ======== 跨页后的表头 ========
+  \multicolumn{3}{@{}l}{\small \textit{（续上页）}} \\
+  \toprule
+  \textbf{符号} & \textbf{含义与说明} & \textbf{所在章节} \\
+  \midrule
+  \endhead
+  
+  % ======== 页脚设置 ========
+  \midrule
+  \multicolumn{3}{r@{}}{\small 续下页 \(\dots\)} \\
+  \endfoot
+  
+  \bottomrule
+  \endlastfoot
+
+  % ======== 表格正文 ========
+  \multicolumn{3}{@{}l}{\textbf{一、 环境交互与马尔可夫决策过程 (MDP/POMDP)}} \\
+  \(s_t \in S\) & 环境的真实隐状态（State），在 POMDP 中不可直接观测 & 第2, 4章 \\
+  \(o_t \in \Omega\) & 智能体在时刻 \(t\) 的观测（Observation），如图像、点云 & 全书通用 \\
+  \(a_t \in A\) & 智能体在时刻 \(t\) 采取的动作（Action） & 全书通用 \\
+  \(r_t\) & 智能体在时刻 \(t\) 获得的即时奖励（Reward） & 第2, 4章 \\
+  \(\gamma\) & 强化学习中的折扣因子（Discount Factor），\(\gamma \in [0,1)\)。无限时域回报是无穷和，取 \(\gamma=1\) 时该和可能发散；有限期任务可以取 \(\gamma=1\) & 第2章 \\
+  \(T(s'|s,a)\) & 状态转移概率函数 & 第2章 \\
+  \(O(o|s',a)\) & 观测概率：动作 \(a\) 进入后继状态 \(s'\) 后产生观测 \(o\) & 第2章 \\
+  \(b_t(s)\) & 信念状态（Belief State），即对隐状态的后验分布 & 第2章 \\
+  \(\tau\) & 轨迹 \((s_0,a_0,r_0,s_1,o_1,a_1,r_1,\dots)\)。初始时刻先有状态 \(s_0\) 和动作 \(a_0\)，观测从 \(o_1\) 起算：\(r_t=R(s_t,a_t)\)，\(s_{t+1}\sim T(\cdot\mid s_t,a_t)\)，\(o_{t+1}\sim O(\cdot\mid s_{t+1},a_t)\) & 第2, 4章 \\
+  \(\pi(a|s)\) & MDP 策略，POMDP 中隐状态不可见，策略写成 \(\pi(a\mid b)\) 或 \(\pi(a\mid o)\)；潜变量模型写成 \(\pi(a\mid z)\) & 第2, 4章 \\
+  \(V^\pi(s)\) & MDP 的状态价值，POMDP 中对应 \(V^\pi(b)\) & 第2, 4章 \\
+  \(Q^\pi(s,a)\) & MDP 的动作价值，POMDP 中对应 \(Q^\pi(b,a)\) & 第2, 4章 \\
+  \(A^\pi(s,a)\) & 优势函数（Advantage Function），衡量动作优于平均的程度 & 第2, 10章 \\
+  
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{二、 潜在状态与变分推断 (RSSM / VAE)}} \\
+  \(z_t\) & 随机潜在状态，用分布刻画当前无法由确定性记忆完全决定的部分 & 第2, 4章 \\
+  \(h_t\) & 确定性隐藏状态（Deterministic Hidden State），传递长期记忆 & 第2, 4, 7章 \\
+  \(\theta\) & 生成模型（确定性记忆、动力学先验、解码器）的神经网络参数 & 第2, 4章 \\
+  \(\phi\) & 推断模型（Encoder/滤波后验）的神经网络参数 & 第2, 4章 \\
+  \(q_\phi(z_t|\cdot)\) & 近似后验分布（Approximate Posterior），由编码器输出 & 第2, 4章 \\
+  \(p_\theta(z_t|\cdot)\) & 动力学先验分布（Dynamics Prior） & 第2, 4章 \\
+  \(p_\theta(o_t|h_t,z_t)\) & 观测重建（解码）分布 & 第2, 4章 \\
+  
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{三、 信息论与损失函数}} \\
+  \(H(X)\) & 信息熵（Entropy），衡量随机变量的不确定性 & 第2章 \\
+  \(I(X;Y)\) & 互信息（Mutual Information），衡量两个变量的共享信息 & 第2章 \\
+  \(\mathrm{KL}(p \parallel q)\) & KL 散度，衡量分布 \(p\) 与 \(q\) 的差异 & 第2, 6章 \\
+  \(\mathcal{L}_{\text{ELBO}}\) & 证据下界（Evidence Lower Bound），世界模型的优化目标 & 第2, 4章 \\
+  \(\mathrm{sg}(\cdot)\) & 停止梯度操作（Stop-Gradient），阻断反向传播防坍塌 & 第4, 6章 \\
+  \(\beta\) & 信息瓶颈中，\(\beta\) 越大越保留对 \(Y\) 有用的信息；\(\beta\)-VAE 中，\(\beta\) 越大 KL 惩罚越强、压缩越强。 & 第2、4章 \\
+  
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{四、 特定架构与算法记号}} \\
+  \(\mathrm{Enc}_x, \mathrm{Enc}_y\) & JEPA 的上下文编码器 \(\mathrm{Enc}_x\) 由梯度更新；目标编码器 \(\mathrm{Enc}_y\) 通常是 \(\mathrm{Enc}_x\) 的 EMA & 第6章 \\
+  \(\mathrm{Pred}(\cdot)\) & JEPA 中基于上下文表征的预测函数 & 第6章 \\
+  \(D(\cdot, \cdot)\) & JEPA 中的能量函数或距离度量（如 L1/L2 距离） & 第6章 \\
+  \(\mathbf{A}, \mathbf{B}, \mathbf{C}\) & 状态空间模型（SSM）的连续时间系统矩阵 & 第7章 \\
+  \(\bar{\mathbf{A}}, \bar{\mathbf{B}}\) & SSM 离散化后的状态转移矩阵与投影矩阵 & 第7章 \\
+  \(\Delta\) & SSM 中的步长参数（离散化时间间隔） & 第7章 \\
+  \(x_T, x_0\) & 扩散模型（Diffusion）中的纯噪声状态与真实数据状态 & 第5章 \\
+  \(\epsilon_\theta(\cdot)\) & 扩散模型中预测噪声的神经网络 & 第5章 \\
+  \(v_\theta(\cdot)\) & 扩散模型中预测速度（v-prediction）的神经网络 & 第5章 \\
+  
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{五、 3D/4D 几何与空间表征}} \\
+  \(G_t\) & 3D/4D 几何场景状态（如点云、占据栅格、高斯集合） & 第8章 \\
+  \(\mathbf{X}_w, \mathbf{X}_c\) & 世界坐标系与相机坐标系下的三维点 & 第8章 \\
+  \(K, [R|t]\) & 相机的内参矩阵（Intrinsics）与外参矩阵（Extrinsics） & 第8章 \\
+  \(\mathcal{T}(t)\) & 体渲染（Volume Rendering）中的透射率（Transmittance） & 第8章 \\
+  \(\sigma, \mathbf{c}\) & 辐射场中的体积密度（Density）与颜色（Color） & 第8章 \\
+  \(\boldsymbol{\mu}_i, \boldsymbol{\Sigma}_i\) & 3D 高斯基元的中心位置与协方差矩阵 & 第8章 \\
+  
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{六、 输入、代码与多智能体}} \\
+  \(M\) & 进入世界模型的异构观测模态数目，与相机内参 \(K\) 不同 & 第3章 \\
+  \(z_{4d}\) & WorldLatent 中由外观、深度和相机射线压成的共享 4D 潜变量 & 第3章 \\
+  \(s_t^{\mathrm{code}}\) & 代码世界模型维护的可执行世界状态 & 第9章 \\
+  \(\mathbf{a}_t=(a_t^1,\dots,a_t^n)\) & \(n\) 个智能体在时刻 \(t\) 的联合动作 & 第12章 \\
+  \(b_t^i\) & 智能体 \(i\) 对环境和他人意图的局部信念 & 第12章 \\
+  
+  \midrule
+  \multicolumn{3}{@{}l}{\textbf{七、 决策规划与因果推理}} \\
+  \(do(X=x)\) & 因果推理中的干预操作（Intervention），切断指向 \(X\) 的箭头 & 第2章 \\
+  \(P(y|do(x))\) & 干预分布（Interventional Distribution），区别于观测分布 & 第2章 \\
+  \(\mathcal{W}\) & 世界模型算子（如输出预测的下一状态） & 第10, 11章 \\
+  \(l\) & 具身智能任务中的自然语言指令（Language Instruction） & 第10章 \\
+  \(\hat s_{t+1}, \hat a_t\) & WAM（世界-动作模型）中联合预测的未来状态与待执行动作 & 第10, 11章 \\
+
+\end{longtable}

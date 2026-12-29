@@ -1,0 +1,640 @@
+\contentsline {section}{写在前面}{i}{Doc-Start}%
+\contentsline {section}{致谢}{ii}{Doc-Start}%
+\contentsline {chapter}{全书统一符号表}{1}{chapter*.2}%
+\contentsline {part}{第一单元\hspace {1em}基础单元}{3}{part.1}%
+\contentsline {chapter}{\numberline {第一章}世界模型简介}{4}{chapter.1}%
+\contentsline {section}{\numberline {1.1}世界模型是什么：直观定义与形式化轮廓}{5}{section.1.1}%
+\contentsline {subsection}{\numberline {1.1.1}直观定义与形式化轮廓}{5}{subsection.1.1.1}%
+\contentsline {subsection}{\numberline {1.1.2}世界模型的四个组件与想象回路}{5}{subsection.1.1.2}%
+\contentsline {subsection}{\numberline {1.1.3}预测与想象}{5}{subsection.1.1.3}%
+\contentsline {section}{\numberline {1.2}世界模型不是什么：七类用法与本书边界}{6}{section.1.2}%
+\contentsline {subsection}{\numberline {1.2.1}七类常见用法}{6}{subsection.1.2.1}%
+\contentsline {subsection}{\numberline {1.2.2}五个常见误解与概念辨析}{6}{subsection.1.2.2}%
+\contentsline {subsection}{\numberline {1.2.3}本书主线定义与符号约定}{8}{subsection.1.2.3}%
+\contentsline {section}{\numberline {1.3}为什么需要世界模型：直接策略学习的局限与五类动机}{8}{section.1.3}%
+\contentsline {section}{\numberline {1.4}从认知科学到人工智能：心智模型与预测编码}{8}{section.1.4}%
+\contentsline {subsection}{\numberline {1.4.1}心智模型与预测编码}{9}{subsection.1.4.1}%
+\contentsline {subsection}{\numberline {1.4.2}从认知到计算的范式迁移}{9}{subsection.1.4.2}%
+\contentsline {section}{\numberline {1.5}世界模型能做什么：核心功能与两条分支}{10}{section.1.5}%
+\contentsline {subsection}{\numberline {1.5.1}两大基础功能}{10}{subsection.1.5.1}%
+\contentsline {subsection}{\numberline {1.5.2}三类上层功能}{10}{subsection.1.5.2}%
+\contentsline {subsection}{\numberline {1.5.3}两条分支与不可比的评估}{10}{subsection.1.5.3}%
+\contentsline {section}{\numberline {1.6}如何定位世界模型：六轴分类框架}{11}{section.1.6}%
+\contentsline {subsection}{\numberline {1.6.1}六个分类轴}{11}{subsection.1.6.1}%
+\contentsline {subsection}{\numberline {1.6.2}坐标示例与代表性方向}{12}{subsection.1.6.2}%
+\contentsline {subsection}{\numberline {1.6.3}本书章节与分类轴的对应}{12}{subsection.1.6.3}%
+\contentsline {section}{\numberline {1.7}世界模型的核心权衡}{12}{section.1.7}%
+\contentsline {section}{\numberline {1.8}发展脉络：从心智模型到 WAM}{13}{section.1.8}%
+\contentsline {subsection}{\numberline {1.8.1}六阶段演进总览}{13}{subsection.1.8.1}%
+\contentsline {subsection}{\numberline {1.8.2}关键结论的共识、争议与时效}{14}{subsection.1.8.2}%
+\contentsline {section}{\numberline {1.9}世界模型与 LLM 的融合趋势}{15}{section.1.9}%
+\contentsline {section}{\numberline {1.10}评测挑战与失败模式预览}{16}{section.1.10}%
+\contentsline {subsection}{\numberline {1.10.1}四类评测困难}{16}{subsection.1.10.1}%
+\contentsline {subsection}{\numberline {1.10.2}典型失败模式}{16}{subsection.1.10.2}%
+\contentsline {section}{\numberline {1.11}全书结构与阅读指南}{16}{section.1.11}%
+\contentsline {subsection}{\numberline {1.11.1}全书问题链}{16}{subsection.1.11.1}%
+\contentsline {subsection}{\numberline {1.11.2}章节结构}{18}{subsection.1.11.2}%
+\contentsline {subsection}{\numberline {1.11.3}阅读路径}{18}{subsection.1.11.3}%
+\contentsline {section}{\numberline {1.12}本章小结}{19}{section.1.12}%
+\contentsline {section}{第一章\nobreakspace {}练习}{19}{section*.20}%
+\contentsline {section}{本章参考文献}{20}{section*.20}%
+\contentsline {chapter}{\numberline {第二章}世界模型的数学基础}{25}{chapter.2}%
+\contentsline {section}{\numberline {2.1}概率论基础}{25}{section.2.1}%
+\contentsline {subsection}{\numberline {2.1.1}随机变量与概率分布}{26}{subsection.2.1.1}%
+\contentsline {subsection}{\numberline {2.1.2}联合分布、边缘分布与条件概率}{26}{subsection.2.1.2}%
+\contentsline {subsection}{\numberline {2.1.3}贝叶斯公式与全概率公式}{26}{subsection.2.1.3}%
+\contentsline {subsection}{\numberline {2.1.4}极大似然估计与对数似然}{26}{subsection.2.1.4}%
+\contentsline {subsection}{\numberline {2.1.5}高斯分布与混合高斯分布}{27}{subsection.2.1.5}%
+\contentsline {subsection}{\numberline {2.1.6}期望、独立性与 KL 散度}{27}{subsection.2.1.6}%
+\contentsline {section}{\numberline {2.2}部分可观测马尔可夫决策过程}{28}{section.2.2}%
+\contentsline {subsection}{\numberline {2.2.1}马尔可夫决策过程}{28}{subsection.2.2.1}%
+\contentsline {subsection}{\numberline {2.2.2}为什么需要 POMDP}{28}{subsection.2.2.2}%
+\contentsline {subsection}{\numberline {2.2.3}信念状态与贝叶斯滤波}{29}{subsection.2.2.3}%
+\contentsline {subsection}{\numberline {2.2.4}建模假设、失效后果与工程近似}{30}{subsection.2.2.4}%
+\contentsline {section}{\numberline {2.3}模型偏差、误差传播与模型利用}{31}{section.2.3}%
+\contentsline {subsection}{\numberline {2.3.1}模型偏差的定义}{31}{subsection.2.3.1}%
+\contentsline {subsection}{\numberline {2.3.2}一步误差与多步 rollout 误差}{31}{subsection.2.3.2}%
+\contentsline {subsection}{\numberline {2.3.3}模型利用：策略为什么会利用模型误差}{31}{subsection.2.3.3}%
+\contentsline {subsection}{\numberline {2.3.4}诊断指标与缓解策略}{32}{subsection.2.3.4}%
+\contentsline {section}{\numberline {2.4}变分推断与证据下界}{32}{section.2.4}%
+\contentsline {subsection}{\numberline {2.4.1}潜变量模型与贝叶斯推断}{32}{subsection.2.4.1}%
+\contentsline {subsection}{\numberline {2.4.2}为什么需要变分推断}{33}{subsection.2.4.2}%
+\contentsline {subsection}{\numberline {2.4.3}ELBO 的推导}{33}{subsection.2.4.3}%
+\contentsline {subsection}{\numberline {2.4.4}世界模型中的时序 ELBO}{34}{subsection.2.4.4}%
+\contentsline {section}{\numberline {2.5}信息论基础}{34}{section.2.5}%
+\contentsline {subsection}{\numberline {2.5.1}为什么世界模型需要信息论}{34}{subsection.2.5.1}%
+\contentsline {subsection}{\numberline {2.5.2}熵、条件熵与互信息}{35}{subsection.2.5.2}%
+\contentsline {subsection}{\numberline {2.5.3}信息瓶颈与表示学习}{35}{subsection.2.5.3}%
+\contentsline {section}{\numberline {2.6}规划与模型预测控制}{36}{section.2.6}%
+\contentsline {subsection}{\numberline {2.6.1}规划的两条路线}{36}{subsection.2.6.1}%
+\contentsline {subsection}{\numberline {2.6.2}模型预测控制}{36}{subsection.2.6.2}%
+\contentsline {subsection}{\numberline {2.6.3}采样规划：CEM 与 MPPI}{37}{subsection.2.6.3}%
+\contentsline {section}{\numberline {2.7}因果推理基础}{37}{section.2.7}%
+\contentsline {subsection}{\numberline {2.7.1}预测分布与干预分布的区别}{37}{subsection.2.7.1}%
+\contentsline {subsection}{\numberline {2.7.2}结构因果模型与 do 算子}{38}{subsection.2.7.2}%
+\contentsline {subsection}{\numberline {2.7.3}动作在强化学习中就是干预}{38}{subsection.2.7.3}%
+\contentsline {subsection}{\numberline {2.7.4}反事实可识别性及其限制}{39}{subsection.2.7.4}%
+\contentsline {section}{\numberline {2.8}强化学习与策略优化基础}{39}{section.2.8}%
+\contentsline {subsection}{\numberline {2.8.1}值函数与贝尔曼期望方程}{39}{subsection.2.8.1}%
+\contentsline {subsection}{\numberline {2.8.2}策略梯度与对数求导技巧}{40}{subsection.2.8.2}%
+\contentsline {subsection}{\numberline {2.8.3}Actor-Critic 架构}{40}{subsection.2.8.3}%
+\contentsline {subsection}{\numberline {2.8.4}探索与利用：熵正则化}{41}{subsection.2.8.4}%
+\contentsline {section}{\numberline {2.9}本章小结}{41}{section.2.9}%
+\contentsline {section}{第二章\nobreakspace {}练习}{42}{section*.30}%
+\contentsline {section}{本章参考文献}{44}{Item.18}%
+\contentsline {chapter}{\numberline {第三章}多模态输入与全模态世界模型}{45}{chapter.3}%
+\contentsline {section}{\numberline {3.1}为什么需要单独讨论输入端}{46}{section.3.1}%
+\contentsline {subsection}{\numberline {3.1.1}观测空间的三种形态}{46}{subsection.3.1.1}%
+\contentsline {subsection}{\numberline {3.1.2}拼接为什么还不够}{46}{subsection.3.1.2}%
+\contentsline {section}{\numberline {3.2}各模态如何进入世界模型}{47}{section.3.2}%
+\contentsline {subsection}{\numberline {3.2.1}视觉与几何信号}{47}{subsection.3.2.1}%
+\contentsline {subsection}{\numberline {3.2.2}语言、音频与本体感受}{48}{subsection.3.2.2}%
+\contentsline {subsection}{\numberline {3.2.3}触觉：局部接触观测}{48}{subsection.3.2.3}%
+\contentsline {subsection}{\numberline {3.2.4}动作也是一种模态}{48}{subsection.3.2.4}%
+\contentsline {section}{\numberline {3.3}对齐、融合与缺失模态}{49}{section.3.3}%
+\contentsline {subsection}{\numberline {3.3.1}时间对齐与空间对齐}{49}{subsection.3.3.1}%
+\contentsline {subsection}{\numberline {3.3.2}融合发生在哪一层}{49}{subsection.3.3.2}%
+\contentsline {subsection}{\numberline {3.3.3}缺失、冲突与新模态}{50}{subsection.3.3.3}%
+\contentsline {section}{\numberline {3.4}状态层统一：Puffin-World}{50}{section.3.4}%
+\contentsline {subsection}{\numberline {3.4.1}Omni-Camera：绝对方向与相对射线}{51}{subsection.3.4.1}%
+\contentsline {subsection}{\numberline {3.4.2}物理感知与物理传播}{51}{subsection.3.4.2}%
+\contentsline {subsection}{\numberline {3.4.3}从单视图生成到闭环探索}{52}{subsection.3.4.3}%
+\contentsline {section}{\numberline {3.5}潜在空间统一：WorldLatent}{52}{section.3.5}%
+\contentsline {subsection}{\numberline {3.5.1}WorldVAE：四路编码，一个瓶颈}{52}{subsection.3.5.1}%
+\contentsline {subsection}{\numberline {3.5.2}任意子集条件与同一扩散模型}{52}{subsection.3.5.2}%
+\contentsline {subsection}{\numberline {3.5.3}两条路径如何选择}{53}{subsection.3.5.3}%
+\contentsline {section}{\numberline {3.6}全模态接口：Cosmos 3}{53}{section.3.6}%
+\contentsline {subsection}{\numberline {3.6.1}分模态编码，共享骨干}{53}{subsection.3.6.1}%
+\contentsline {subsection}{\numberline {3.6.2}跨模态位置编码}{54}{subsection.3.6.2}%
+\contentsline {subsection}{\numberline {3.6.3}同一模型的多种用法}{54}{subsection.3.6.3}%
+\contentsline {subsection}{\numberline {3.6.4}分阶段加入模态与后训练}{55}{subsection.3.6.4}%
+\contentsline {section}{\numberline {3.7}接触模态：触觉进入世界模型}{55}{section.3.7}%
+\contentsline {subsection}{\numberline {3.7.1}视觉看不到的接触}{55}{subsection.3.7.1}%
+\contentsline {subsection}{\numberline {3.7.2}预测接触，再高频校正}{55}{subsection.3.7.2}%
+\contentsline {subsection}{\numberline {3.7.3}接触门控与触觉专家}{56}{subsection.3.7.3}%
+\contentsline {section}{\numberline {3.8}分阶段训练与缺失模态训练}{56}{section.3.8}%
+\contentsline {section}{\numberline {3.9}本章小结}{57}{section.3.9}%
+\contentsline {section}{第三章\nobreakspace {}练习}{57}{section*.49}%
+\contentsline {section}{本章参考文献}{58}{section*.49}%
+\contentsline {part}{第二单元\hspace {1em}模型单元}{59}{part.2}%
+\contentsline {chapter}{\numberline {第四章}经典潜在状态世界模型}{60}{chapter.4}%
+\contentsline {section}{\numberline {4.1}基于 RNN 的世界模型：V-M-C 三模块架构}{61}{section.4.1}%
+\contentsline {subsection}{\numberline {4.1.1}循环神经网络基础：RNN、LSTM 与 GRU}{61}{subsection.4.1.1}%
+\contentsline {subsubsection}{\numberline {4.1.1.1}标准 RNN 与长期依赖问题}{61}{subsubsection.4.1.1.1}%
+\contentsline {subsubsection}{\numberline {4.1.1.2}LSTM：引入门控与细胞状态}{61}{subsubsection.4.1.1.2}%
+\contentsline {subsubsection}{\numberline {4.1.1.3}GRU：简化的门控循环单元}{61}{subsubsection.4.1.1.3}%
+\contentsline {subsection}{\numberline {4.1.2}整体架构：V-M-C 三模块设计}{62}{subsection.4.1.2}%
+\contentsline {subsection}{\numberline {4.1.3}VAE 编码器与解码器}{63}{subsection.4.1.3}%
+\contentsline {subsection}{\numberline {4.1.4}MDN-RNN 动力学模型}{63}{subsection.4.1.4}%
+\contentsline {subsection}{\numberline {4.1.5}控制器与“梦境”学习}{64}{subsection.4.1.5}%
+\contentsline {section}{\numberline {4.2}循环状态空间模型 RSSM}{64}{section.4.2}%
+\contentsline {subsection}{\numberline {4.2.1}从确定性 RNN 到随机状态空间模型}{64}{subsection.4.2.1}%
+\contentsline {subsection}{\numberline {4.2.2}KL 平衡与训练目标}{65}{subsection.4.2.2}%
+\contentsline {subsection}{\numberline {4.2.3}训练稳定性：后验坍塌、KL 平衡与模型利用}{66}{subsection.4.2.3}%
+\contentsline {section}{\numberline {4.3}Dreamer 系列：从 V1 到 V4}{66}{section.4.3}%
+\contentsline {subsection}{\numberline {4.3.1}DreamerV1：在想象中学习}{66}{subsection.4.3.1}%
+\contentsline {subsection}{\numberline {4.3.2}DreamerV2：离散潜变量}{67}{subsection.4.3.2}%
+\contentsline {subsection}{\numberline {4.3.3}DreamerV3：跨领域统一}{68}{subsection.4.3.3}%
+\contentsline {subsection}{\numberline {4.3.4}DreamerV4：可扩展的离线世界模型}{68}{subsection.4.3.4}%
+\contentsline {section}{\numberline {4.4}决策范式：在线规划、策略学习与混合规划}{69}{section.4.4}%
+\contentsline {subsection}{\numberline {4.4.1}PlaNet 的 CEM-MPC 规划}{69}{subsection.4.4.1}%
+\contentsline {subsection}{\numberline {4.4.2}时序差分学习基础}{70}{subsection.4.4.2}%
+\contentsline {subsection}{\numberline {4.4.3}TD-MPC 与 TD-MPC2：时序差分学习与 MPC 的结合}{70}{subsection.4.4.3}%
+\contentsline {subsection}{\numberline {4.4.4}决策范式对比}{71}{subsection.4.4.4}%
+\contentsline {section}{\numberline {4.5}结构化扩展：对象中心与层次化世界模型}{72}{section.4.5}%
+\contentsline {subsection}{\numberline {4.5.1}对象中心世界模型}{72}{subsection.4.5.1}%
+\contentsline {subsection}{\numberline {4.5.2}时间抽象与层次化世界模型}{72}{subsection.4.5.2}%
+\contentsline {subsection}{\numberline {4.5.3}其他扩展方向}{73}{subsection.4.5.3}%
+\contentsline {section}{\numberline {4.6}经典架构的评测协议、局限性与演进方向}{73}{section.4.6}%
+\contentsline {subsection}{\numberline {4.6.1}评测协议与代表性任务}{73}{subsection.4.6.1}%
+\contentsline {subsection}{\numberline {4.6.2}表征质量与重建瓶颈}{74}{subsection.4.6.2}%
+\contentsline {subsection}{\numberline {4.6.3}动作条件化的困难}{74}{subsection.4.6.3}%
+\contentsline {subsection}{\numberline {4.6.4}决策效率与规划复杂度}{74}{subsection.4.6.4}%
+\contentsline {subsection}{\numberline {4.6.5}演进方向}{74}{subsection.4.6.5}%
+\contentsline {section}{\numberline {4.7}本章小结}{75}{section.4.7}%
+\contentsline {section}{第四章\nobreakspace {}练习}{75}{section*.59}%
+\contentsline {section}{本章参考文献}{76}{section*.59}%
+\contentsline {chapter}{\numberline {第五章}视频生成世界模型}{79}{chapter.5}%
+\contentsline {section}{\numberline {5.1}生成式世界模型的两大范式：自回归与扩散}{80}{section.5.1}%
+\contentsline {subsection}{\numberline {5.1.1}视频生成模型的训练目标}{81}{subsection.5.1.1}%
+\contentsline {section}{\numberline {5.2}视频 Token 化与时空表征}{82}{section.5.2}%
+\contentsline {subsection}{\numberline {5.2.1}时空块编码}{82}{subsection.5.2.1}%
+\contentsline {subsection}{\numberline {5.2.2}其他 Token 化方案}{82}{subsection.5.2.2}%
+\contentsline {subsection}{\numberline {5.2.3}因果视频 Token 化}{83}{subsection.5.2.3}%
+\contentsline {section}{\numberline {5.3}动作条件化的三种技术路线}{84}{section.5.3}%
+\contentsline {subsection}{\numberline {5.3.1}显式动作条件}{84}{subsection.5.3.1}%
+\contentsline {subsection}{\numberline {5.3.2}潜在动作推断}{85}{subsection.5.3.2}%
+\contentsline {subsection}{\numberline {5.3.3}动作感知记忆}{85}{subsection.5.3.3}%
+\contentsline {section}{\numberline {5.4}Sora 与 Sora 2：从视频生成到世界模拟}{86}{section.5.4}%
+\contentsline {subsection}{\numberline {5.4.1}DiT 架构}{86}{subsection.5.4.1}%
+\contentsline {subsection}{\numberline {5.4.2}时空块与全局注意力}{86}{subsection.5.4.2}%
+\contentsline {subsection}{\numberline {5.4.3}Sora 2：沿用世界模拟器的说法}{88}{subsection.5.4.3}%
+\contentsline {section}{\numberline {5.5}Genie 系列：从 Genie 1 到 Genie 3}{89}{section.5.5}%
+\contentsline {subsection}{\numberline {5.5.1}Genie 1：从视频生成到可交互环境}{89}{subsection.5.5.1}%
+\contentsline {subsection}{\numberline {5.5.2}Genie 2：从短时交互生成到更长交互视频}{89}{subsection.5.5.2}%
+\contentsline {subsection}{\numberline {5.5.3}Genie 3：实时交互世界模型}{89}{subsection.5.5.3}%
+\contentsline {section}{\numberline {5.6}交互式世界模型：动作可控性、长时记忆、实时响应}{90}{section.5.6}%
+\contentsline {subsection}{\numberline {5.6.1}动作条件可控性}{90}{subsection.5.6.1}%
+\contentsline {subsection}{\numberline {5.6.2}长时程交互与记忆}{91}{subsection.5.6.2}%
+\contentsline {subsection}{\numberline {5.6.3}动作跟随响应性}{92}{subsection.5.6.3}%
+\contentsline {subsection}{\numberline {5.6.4}其他代表工作与技术成熟度}{92}{subsection.5.6.4}%
+\contentsline {section}{\numberline {5.7}视频生成作为世界模型的争议与物理边界}{93}{section.5.7}%
+\contentsline {subsection}{\numberline {5.7.1}支持与反对的论据}{93}{subsection.5.7.1}%
+\contentsline {subsection}{\numberline {5.7.2}感知-功能差距}{93}{subsection.5.7.2}%
+\contentsline {subsection}{\numberline {5.7.3}核心局限}{94}{subsection.5.7.3}%
+\contentsline {subsection}{\numberline {5.7.4}物理一致性的技术改进路径}{94}{subsection.5.7.4}%
+\contentsline {subsection}{\numberline {5.7.5}从视频生成到 3D/4D 世界模型的过渡}{94}{subsection.5.7.5}%
+\contentsline {subsection}{\numberline {5.7.6}与潜在状态世界模型的对比}{95}{subsection.5.7.6}%
+\contentsline {subsection}{\numberline {5.7.7}评估挑战简述}{95}{subsection.5.7.7}%
+\contentsline {section}{\numberline {5.8}视频生成世界模型与 LLM 的融合趋势}{95}{section.5.8}%
+\contentsline {section}{\numberline {5.9}本章小结}{96}{section.5.9}%
+\contentsline {section}{第五章\nobreakspace {}练习}{96}{section*.79}%
+\contentsline {section}{本章参考文献}{97}{section*.79}%
+\contentsline {chapter}{\numberline {第六章}JEPA 与表征空间预测}{101}{chapter.6}%
+\contentsline {section}{\numberline {6.1}JEPA 范式：从重建到表征预测}{102}{section.6.1}%
+\contentsline {subsection}{\numberline {6.1.1}从重建到预测：LeCun 的立场论文与动机}{102}{subsection.6.1.1}%
+\contentsline {subsection}{\numberline {6.1.2}JEPA 的标准形式化与动作条件扩展}{102}{subsection.6.1.2}%
+\contentsline {subsection}{\numberline {6.1.3}LeJEPA 的线性可识别性定理}{103}{subsection.6.1.3}%
+\contentsline {subsection}{\numberline {6.1.4}认知架构与 Mode-1/Mode-2}{104}{subsection.6.1.4}%
+\contentsline {section}{\numberline {6.2}图像与视频 JEPA：掩码预测与训练稳定性}{104}{section.6.2}%
+\contentsline {subsection}{\numberline {6.2.1}I-JEPA：图像掩码表征预测}{104}{subsection.6.2.1}%
+\contentsline {subsection}{\numberline {6.2.2}V-JEPA：视频掩码表征预测与物理直觉}{106}{subsection.6.2.2}%
+\contentsline {subsection}{\numberline {6.2.3}训练稳定性：从 EMA 到 SIGReg 与稀疏正则化}{106}{subsection.6.2.3}%
+\contentsline {subsubsection}{\numberline {6.2.3.1}表征坍塌的数学本质}{106}{subsubsection.6.2.3.1}%
+\contentsline {subsubsection}{\numberline {6.2.3.2}启发式时代：EMA 目标编码器与停止梯度}{107}{subsubsection.6.2.3.2}%
+\contentsline {subsubsection}{\numberline {6.2.3.3}走向理论：SIGReg 与端到端极简 JEPA}{107}{subsubsection.6.2.3.3}%
+\contentsline {subsubsection}{\numberline {6.2.3.4}SIGReg 的缺陷与 VISReg 的解耦}{107}{subsubsection.6.2.3.4}%
+\contentsline {subsubsection}{\numberline {6.2.3.5}引入稀疏性：Rectified LpJEPA 与 RDMReg}{108}{subsubsection.6.2.3.5}%
+\contentsline {subsection}{\numberline {6.2.4}LeVJEPA：视频 JEPA 的去补丁化}{108}{subsection.6.2.4}%
+\contentsline {subsection}{\numberline {6.2.5}Causal-JEPA：物体中心的因果世界模型}{109}{subsection.6.2.5}%
+\contentsline {section}{\numberline {6.3}走向真实的 JEPA：规模扩展、工程极简与持续适应}{109}{section.6.3}%
+\contentsline {subsection}{\numberline {6.3.1}V-JEPA 2：两阶段规模化预训练与动作条件化}{109}{subsection.6.3.1}%
+\contentsline {subsection}{\numberline {6.3.2}V-JEPA 2.1：密集特征学习}{110}{subsection.6.3.2}%
+\contentsline {subsection}{\numberline {6.3.3}LeWorldModel：极简端到端 JEPA}{111}{subsection.6.3.3}%
+\contentsline {subsection}{\numberline {6.3.4}跨模态扩展：JEPA 与 LLM 的表征对齐}{111}{subsection.6.3.4}%
+\contentsline {subsection}{\numberline {6.3.5}驾驶规划加速：AD-E2E-JEPA}{111}{subsection.6.3.5}%
+\contentsline {subsection}{\numberline {6.3.6}持续适应：AdaJEPA}{112}{subsection.6.3.6}%
+\contentsline {section}{\numberline {6.4}动作条件 JEPA：规划与决策的统一视角}{112}{section.6.4}%
+\contentsline {subsection}{\numberline {6.4.1}目标条件潜在距离规划}{112}{subsection.6.4.1}%
+\contentsline {subsection}{\numberline {6.4.2}值引导规划}{113}{subsection.6.4.2}%
+\contentsline {subsection}{\numberline {6.4.3}层次化与无目标规划}{113}{subsection.6.4.3}%
+\contentsline {subsection}{\numberline {6.4.4}决策对齐规划}{113}{subsection.6.4.4}%
+\contentsline {subsection}{\numberline {6.4.5}梯度规划}{114}{subsection.6.4.5}%
+\contentsline {subsection}{\numberline {6.4.6}物理约束规划}{114}{subsection.6.4.6}%
+\contentsline {section}{\numberline {6.5}变分 JEPA：概率化预测与贝叶斯滤波}{114}{section.6.5}%
+\contentsline {subsection}{\numberline {6.5.1}从确定性预测到概率预测}{114}{subsection.6.5.1}%
+\contentsline {subsection}{\numberline {6.5.2}与贝叶斯滤波的深层联系}{115}{subsection.6.5.2}%
+\contentsline {subsection}{\numberline {6.5.3}BJEPA 与专家乘积}{115}{subsection.6.5.3}%
+\contentsline {section}{\numberline {6.6}JEPA 的扩展：架构变体、多模态融合与开源工具}{116}{section.6.6}%
+\contentsline {subsection}{\numberline {6.6.1}特征复用扩展：DINO-WM 与零样本规划}{116}{subsection.6.6.1}%
+\contentsline {subsection}{\numberline {6.6.2}从视觉到多模态：ThinkJEPA 与 VL-JEPA}{116}{subsection.6.6.2}%
+\contentsline {subsection}{\numberline {6.6.3}架构创新：seq-JEPA 与 LoopWM}{117}{subsection.6.6.3}%
+\contentsline {subsection}{\numberline {6.6.4}工程基建：EB-JEPA 开源库}{117}{subsection.6.6.4}%
+\contentsline {section}{\numberline {6.7}JEPA 的边界：外部关系与评测视角}{117}{section.6.7}%
+\contentsline {subsection}{\numberline {6.7.1}JEPA 与生成式路线：为何不生成像素反而是优势？}{117}{subsection.6.7.1}%
+\contentsline {subsection}{\numberline {6.7.2}JEPA 与 LLM 融合的三个层次：跨越模态与决策的鸿沟}{118}{subsection.6.7.2}%
+\contentsline {subsection}{\numberline {6.7.3}JEPA 与 SSM、WAM 的衔接：突破算力与控制的瓶颈}{118}{subsection.6.7.3}%
+\contentsline {subsection}{\numberline {6.7.4}JEPA 特有评测提示与 L0-L7 映射}{118}{subsection.6.7.4}%
+\contentsline {section}{\numberline {6.8}生成式与预测式路线对比及 JEPA 的局限}{119}{section.6.8}%
+\contentsline {subsection}{\numberline {6.8.1}预测空间与路线对比}{119}{subsection.6.8.1}%
+\contentsline {subsection}{\numberline {6.8.2}物理泛化性再审视：理论支撑与前提假设}{120}{subsection.6.8.2}%
+\contentsline {subsection}{\numberline {6.8.3}计算效率与工程简化：JEPA 的隐性优势}{120}{subsection.6.8.3}%
+\contentsline {subsection}{\numberline {6.8.4}JEPA 的五项局限：模型偏差的特有形态}{120}{subsection.6.8.4}%
+\contentsline {section}{\numberline {6.9}本章小结}{121}{section.6.9}%
+\contentsline {section}{第六章\nobreakspace {}练习}{121}{section*.92}%
+\contentsline {section}{本章参考文献}{122}{section*.92}%
+\contentsline {chapter}{\numberline {第七章}状态空间模型与高效序列建模}{125}{chapter.7}%
+\contentsline {section}{\numberline {7.1}SSM 基础：连续形式、离散化、递归与卷积}{126}{section.7.1}%
+\contentsline {subsection}{\numberline {7.1.1}递归形式、卷积形式与因果性}{127}{subsection.7.1.1}%
+\contentsline {subsubsection}{\numberline {7.1.1.1}为什么需要卷积形式？}{127}{subsubsection.7.1.1.1}%
+\contentsline {subsubsection}{\numberline {7.1.1.2}快速傅里叶变换（FFT）的加速}{127}{subsubsection.7.1.1.2}%
+\contentsline {section}{\numberline {7.2}S4 与 HiPPO 初始化}{128}{section.7.2}%
+\contentsline {section}{\numberline {7.3}Mamba、Mamba-2 与 Mamba-3}{129}{section.7.3}%
+\contentsline {subsection}{\numberline {7.3.1}Mamba：选择机制与硬件感知算法}{129}{subsection.7.3.1}%
+\contentsline {subsubsection}{\numberline {7.3.1.1}时不变性的局限与选择机制}{129}{subsubsection.7.3.1.1}%
+\contentsline {subsubsection}{\numberline {7.3.1.2}硬件感知算法}{129}{subsubsection.7.3.1.2}%
+\contentsline {subsection}{\numberline {7.3.2}Mamba-2 与状态空间对偶}{130}{subsection.7.3.2}%
+\contentsline {subsection}{\numberline {7.3.3}Mamba-3：推理优先的状态空间模型}{131}{subsection.7.3.3}%
+\contentsline {subsubsection}{\numberline {7.3.3.1}核心动机}{131}{subsubsection.7.3.3.1}%
+\contentsline {subsubsection}{\numberline {7.3.3.2}三项核心方法改进}{131}{subsubsection.7.3.3.2}%
+\contentsline {subsubsection}{\numberline {7.3.3.3}性能表现}{132}{subsubsection.7.3.3.3}%
+\contentsline {section}{\numberline {7.4}RWKV 架构：时间混合、通道混合与 WKV}{132}{section.7.4}%
+\contentsline {subsection}{\numberline {7.4.1}整体架构与定位}{132}{subsection.7.4.1}%
+\contentsline {subsection}{\numberline {7.4.2}时间混合模块与 WKV 机制}{132}{subsection.7.4.2}%
+\contentsline {subsection}{\numberline {7.4.3}通道混合模块}{133}{subsection.7.4.3}%
+\contentsline {subsection}{\numberline {7.4.4}RWKV 架构的版本演进}{134}{subsection.7.4.4}%
+\contentsline {subsubsection}{\numberline {7.4.4.1}RWKV-4：正式启航与 WKV 机制}{134}{subsubsection.7.4.4.1}%
+\contentsline {subsubsection}{\numberline {7.4.4.2}RWKV-5：矩阵值状态与多头化}{134}{subsubsection.7.4.4.2}%
+\contentsline {subsubsection}{\numberline {7.4.4.3}RWKV-6：动态递归与数据依赖}{134}{subsubsection.7.4.4.3}%
+\contentsline {subsubsection}{\numberline {7.4.4.4}RWKV-7：广义 Delta 规则与动态状态演化}{134}{subsubsection.7.4.4.4}%
+\contentsline {section}{\numberline {7.5}SSM 作为世界模型：训练目标、动作条件化、代表架构与评测}{135}{section.7.5}%
+\contentsline {subsection}{\numberline {7.5.1}SSM 在世界模型中的角色与训练目标}{135}{subsection.7.5.1}%
+\contentsline {subsubsection}{\numberline {7.5.1.1}SSM 替代的是什么}{135}{subsubsection.7.5.1.1}%
+\contentsline {subsubsection}{\numberline {7.5.1.2}SSM 世界模型的训练目标}{136}{subsubsection.7.5.1.2}%
+\contentsline {subsection}{\numberline {7.5.2}动作条件化：SSM 世界模型的关键设计}{136}{subsection.7.5.2}%
+\contentsline {subsection}{\numberline {7.5.3}代表架构：长上下文视频、MBRL 与 SSM-JEPA}{137}{subsection.7.5.3}%
+\contentsline {subsubsection}{\numberline {7.5.3.1}长上下文视频世界模型}{137}{subsubsection.7.5.3.1}%
+\contentsline {subsubsection}{\numberline {7.5.3.2}基于 Mamba 的 MBRL 世界模型}{137}{subsubsection.7.5.3.2}%
+\contentsline {subsubsection}{\numberline {7.5.3.3}SSM 与 JEPA 的结合}{137}{subsubsection.7.5.3.3}%
+\contentsline {subsection}{\numberline {7.5.4}SSM 世界模型的评测与多步滚动}{138}{subsection.7.5.4}%
+\contentsline {section}{\numberline {7.6}SSM 与 JEPA、Transformer 的融合}{139}{section.7.6}%
+\contentsline {subsection}{\numberline {7.6.1}SSM-Transformer 混合架构}{139}{subsection.7.6.1}%
+\contentsline {subsection}{\numberline {7.6.2}SSM 与物理约束的融合}{139}{subsection.7.6.2}%
+\contentsline {subsection}{\numberline {7.6.3}SSM 与视频扩散的融合}{140}{subsection.7.6.3}%
+\contentsline {section}{\numberline {7.7}局限、评测与开放问题}{140}{section.7.7}%
+\contentsline {subsection}{\numberline {7.7.1}SSM 世界模型的主要局限}{140}{subsection.7.7.1}%
+\contentsline {subsection}{\numberline {7.7.2}评测现状与缺口}{140}{subsection.7.7.2}%
+\contentsline {subsection}{\numberline {7.7.3}开放问题}{141}{subsection.7.7.3}%
+\contentsline {section}{\numberline {7.8}本章小结}{141}{section.7.8}%
+\contentsline {section}{第七章\nobreakspace {}练习}{142}{section*.105}%
+\contentsline {section}{本章参考文献}{143}{section*.105}%
+\contentsline {chapter}{\numberline {第八章}3D/4D 与几何世界模型}{144}{chapter.8}%
+\contentsline {section}{\numberline {8.1}几何世界模型：定位与形式化}{145}{section.8.1}%
+\contentsline {subsection}{\numberline {8.1.1}从视频生成到几何世界模型}{145}{subsection.8.1.1}%
+\contentsline {subsection}{\numberline {8.1.2}维度生长：外观、几何与动力学}{145}{subsection.8.1.2}%
+\contentsline {subsection}{\numberline {8.1.3}形式化定义与本章边界}{146}{subsection.8.1.3}%
+\contentsline {subsection}{\numberline {8.1.4}Pseudo-4D 与连续 4D}{146}{subsection.8.1.4}%
+\contentsline {subsection}{\numberline {8.1.5}六轴坐标与前后章关系}{146}{subsection.8.1.5}%
+\contentsline {section}{\numberline {8.2}3D/4D 几何与渲染基础}{147}{section.8.2}%
+\contentsline {subsection}{\numberline {8.2.1}坐标系与相机投影}{147}{subsection.8.2.1}%
+\contentsline {subsection}{\numberline {8.2.2}3D 场景的表示分类}{148}{subsection.8.2.2}%
+\contentsline {subsection}{\numberline {8.2.3}渲染基础：从连续积分到离散化实现}{149}{subsection.8.2.3}%
+\contentsline {subsection}{\numberline {8.2.4}从 3D 到 4D：时间维度的引入}{149}{subsection.8.2.4}%
+\contentsline {section}{\numberline {8.3}静态 3D 几何表征}{150}{section.8.3}%
+\contentsline {subsection}{\numberline {8.3.1}隐式表征：神经辐射场（NeRF）}{150}{subsection.8.3.1}%
+\contentsline {subsection}{\numberline {8.3.2}显式表征：3D 高斯泼溅（3DGS）}{151}{subsection.8.3.2}%
+\contentsline {subsection}{\numberline {8.3.3}离散表征：占据栅格与点云}{152}{subsection.8.3.3}%
+\contentsline {subsection}{\numberline {8.3.4}表征选择与训练目标}{152}{subsection.8.3.4}%
+\contentsline {section}{\numberline {8.4}动态 4D 世界建模}{153}{section.8.4}%
+\contentsline {subsection}{\numberline {8.4.1}4D 重建：动态 NeRF 与动态 3DGS}{153}{subsection.8.4.1}%
+\contentsline {subsection}{\numberline {8.4.2}4D 生成与时空一致性}{154}{subsection.8.4.2}%
+\contentsline {subsection}{\numberline {8.4.3}动作条件 4D 预测}{155}{subsection.8.4.3}%
+\contentsline {subsection}{\numberline {8.4.4}重建与生成的融合趋势}{156}{subsection.8.4.4}%
+\contentsline {section}{\numberline {8.5}结构化与统一表示}{156}{section.8.5}%
+\contentsline {subsection}{\numberline {8.5.1}结构化表示：4D 全景场景图}{156}{subsection.8.5.1}%
+\contentsline {subsection}{\numberline {8.5.2}统一框架：DynamicVerse 与 AETHER}{157}{subsection.8.5.2}%
+\contentsline {subsection}{\numberline {8.5.3}几何—语义融合}{158}{subsection.8.5.3}%
+\contentsline {section}{\numberline {8.6}评测接口与开放挑战}{158}{section.8.6}%
+\contentsline {subsection}{\numberline {8.6.1}可操作的 4D 一致性指标}{158}{subsection.8.6.1}%
+\contentsline {subsection}{\numberline {8.6.2}跨尺度几何建模}{160}{subsection.8.6.2}%
+\contentsline {subsection}{\numberline {8.6.3}几何世界模型的特有挑战：偏差与指标欺骗}{160}{subsection.8.6.3}%
+\contentsline {section}{\numberline {8.7}本章小结}{161}{section.8.7}%
+\contentsline {section}{第八章\nobreakspace {}练习}{161}{section*.123}%
+\contentsline {section}{本章参考文献}{162}{section*.123}%
+\contentsline {chapter}{\numberline {第九章}代码世界模型}{165}{chapter.9}%
+\contentsline {section}{\numberline {9.1}为什么把演化交给程序}{166}{section.9.1}%
+\contentsline {subsection}{\numberline {9.1.1}视频模型学到的是结果}{166}{subsection.9.1.1}%
+\contentsline {subsection}{\numberline {9.1.2}代码提供可检查的状态}{166}{subsection.9.1.2}%
+\contentsline {subsection}{\numberline {9.1.3}有界生成与持续运行}{167}{subsection.9.1.3}%
+\contentsline {section}{\numberline {9.2}代码的六类职责}{167}{section.9.2}%
+\contentsline {subsection}{\numberline {9.2.1}R1：规则与开关类状态}{167}{subsection.9.2.1}%
+\contentsline {subsection}{\numberline {9.2.2}R2：物理与运动学}{168}{subsection.9.2.2}%
+\contentsline {subsection}{\numberline {9.2.3}R3：场景与布局代理}{168}{subsection.9.2.3}%
+\contentsline {subsection}{\numberline {9.2.4}R4：检查后决定能否执行}{168}{subsection.9.2.4}%
+\contentsline {subsection}{\numberline {9.2.5}R5：持久与记忆}{168}{subsection.9.2.5}%
+\contentsline {subsection}{\numberline {9.2.6}R6：世界编写}{168}{subsection.9.2.6}%
+\contentsline {section}{\numberline {9.3}三层架构：代码、代理表示与渲染}{169}{section.9.3}%
+\contentsline {section}{\numberline {9.4}代理画面如何约束最终视频}{169}{section.9.4}%
+\contentsline {subsection}{\numberline {9.4.1}全程代理条件导致的外观偏移}{170}{subsection.9.4.1}%
+\contentsline {subsection}{\numberline {9.4.2}分阶段代理约束与外观恢复}{170}{subsection.9.4.2}%
+\contentsline {section}{\numberline {9.5}代表系统}{170}{section.9.5}%
+\contentsline {subsection}{\numberline {9.5.1}Code World Model：由写代码的智能体推进世界}{170}{subsection.9.5.1}%
+\contentsline {subsection}{\numberline {9.5.2}Programmable World Model：状态更新和画面生成分开做}{170}{subsection.9.5.2}%
+\contentsline {subsection}{\numberline {9.5.3}WorldRuler：可配置规则下的交互世界}{171}{subsection.9.5.3}%
+\contentsline {subsection}{\numberline {9.5.4}CoDeR：五个角色与观测回写}{171}{subsection.9.5.4}%
+\contentsline {subsection}{\numberline {9.5.5}AuraWorld：让智能体审阅并改进渲染器}{172}{subsection.9.5.5}%
+\contentsline {subsection}{\numberline {9.5.6}FastCWM：按时间块同步的流式代码世界模型}{172}{subsection.9.5.6}%
+\contentsline {section}{\numberline {9.6}何时把规则、几何或物理仿真交给代码}{173}{section.9.6}%
+\contentsline {section}{\numberline {9.7}与视频生成路线的分工}{174}{section.9.7}%
+\contentsline {section}{\numberline {9.8}评测：规则一致性、状态持久性与渲染对齐}{174}{section.9.8}%
+\contentsline {section}{\numberline {9.9}开放问题与时效}{175}{section.9.9}%
+\contentsline {section}{\numberline {9.10}本章小结}{175}{section.9.10}%
+\contentsline {section}{第九章\nobreakspace {}练习}{176}{section*.139}%
+\contentsline {section}{本章参考文献}{176}{section*.139}%
+\contentsline {part}{第三单元\hspace {1em}系统单元}{178}{part.3}%
+\contentsline {chapter}{\numberline {第十章}具身基础模型}{179}{chapter.10}%
+\contentsline {section}{\numberline {10.1}具身系统的基本概念}{180}{section.10.1}%
+\contentsline {subsection}{\numberline {10.1.1}具身的定义与核心特征}{180}{subsection.10.1.1}%
+\contentsline {subsection}{\numberline {10.1.2}具身系统的分层组成}{181}{subsection.10.1.2}%
+\contentsline {subsection}{\numberline {10.1.3}动作空间与本体感受}{181}{subsection.10.1.3}%
+\contentsline {subsection}{\numberline {10.1.4}数据来源与学习范式}{182}{subsection.10.1.4}%
+\contentsline {subsection}{\numberline {10.1.5}具身形态的多样性}{182}{subsection.10.1.5}%
+\contentsline {section}{\numberline {10.2}具身智能中世界模型的三种角色}{183}{section.10.2}%
+\contentsline {subsection}{\numberline {10.2.1}角色一：数据合成引擎}{183}{subsection.10.2.1}%
+\contentsline {subsection}{\numberline {10.2.2}角色二：环境代理}{184}{subsection.10.2.2}%
+\contentsline {subsection}{\numberline {10.2.3}角色三：机器人的``大脑''}{185}{subsection.10.2.3}%
+\contentsline {subsection}{\numberline {10.2.4}三种角色的协同与边界}{185}{subsection.10.2.4}%
+\contentsline {section}{\numberline {10.3}世界模型与策略的架构融合范式}{186}{section.10.3}%
+\contentsline {subsection}{\numberline {10.3.1}模块化架构：世界模型作为离线数据引擎}{186}{subsection.10.3.1}%
+\contentsline {subsection}{\numberline {10.3.2}顺序架构：预测作为动作的前置条件}{187}{subsection.10.3.2}%
+\contentsline {subsection}{\numberline {10.3.3}统一架构：预测与动作的联合生成}{189}{subsection.10.3.3}%
+\contentsline {subsection}{\numberline {10.3.4}三种范式的权衡：耦合性与可审计性}{190}{subsection.10.3.4}%
+\contentsline {section}{\numberline {10.4}视觉-语言-动作模型 VLA 的系列演进}{191}{section.10.4}%
+\contentsline {subsection}{\numberline {10.4.1}RT 系列：动作 token 化与大规模知识迁移}{191}{subsection.10.4.1}%
+\contentsline {subsection}{\numberline {10.4.2}OpenVLA 与 Octo：开源基座与连续动作头的分岔}{192}{subsection.10.4.2}%
+\contentsline {subsection}{\numberline {10.4.3}$\pi $ 系列：流匹配、分层泛化与 RL 后训练}{193}{subsection.10.4.3}%
+\contentsline {subsection}{\numberline {10.4.4}GR00T 系列：双系统 VLA 的人形工程化}{193}{subsection.10.4.4}%
+\contentsline {subsection}{\numberline {10.4.5}双系统架构：VLA 的频率分层与协同机制}{194}{subsection.10.4.5}%
+\contentsline {subsection}{\numberline {10.4.6}2026 年的近期进展：四条技术脉络}{195}{subsection.10.4.6}%
+\contentsline {subsection}{\numberline {10.4.7}VLA 模型的核心挑战}{196}{subsection.10.4.7}%
+\contentsline {subsection}{\numberline {10.4.8}VLA 与 LLM 的决策层融合}{197}{subsection.10.4.8}%
+\contentsline {subsection}{\numberline {10.4.9}VLA 的边界：从“有无预测”到“预测如何参与决策”}{197}{subsection.10.4.9}%
+\contentsline {section}{\numberline {10.5}世界-动作模型 WAM}{197}{section.10.5}%
+\contentsline {subsection}{\numberline {10.5.1}WAM 的形式化定义与概念边界}{197}{subsection.10.5.1}%
+\contentsline {subsection}{\numberline {10.5.2}Cascaded WAM：解耦的“先预测、后动作”范式}{198}{subsection.10.5.2}%
+\contentsline {subsection}{\numberline {10.5.3}Joint WAM：联合生成的“端到端”范式}{199}{subsection.10.5.3}%
+\contentsline {subsection}{\numberline {10.5.4}统一多功能模型：训练时联合，推理时解耦}{199}{subsection.10.5.4}%
+\contentsline {subsection}{\numberline {10.5.5}预测粒度：WAM 的独立设计轴}{199}{subsection.10.5.5}%
+\contentsline {subsection}{\numberline {10.5.6}训练数据与评测协议}{200}{subsection.10.5.6}%
+\contentsline {section}{\numberline {10.6}具身世界模型的训练范式与评测}{200}{section.10.6}%
+\contentsline {subsection}{\numberline {10.6.1}训练数据生态：构建具身数据的金字塔}{200}{subsection.10.6.1}%
+\contentsline {subsection}{\numberline {10.6.2}核心训练目标：损失函数的设计直觉}{201}{subsection.10.6.2}%
+\contentsline {subsection}{\numberline {10.6.3}三阶段训练策略：从物理常识到实时控制}{202}{subsection.10.6.3}%
+\contentsline {subsection}{\numberline {10.6.4}评测基准：开环与闭环的鸿沟}{202}{subsection.10.6.4}%
+\contentsline {subsection}{\numberline {10.6.5}安全与可信度评测：物理风险预测}{202}{subsection.10.6.5}%
+\contentsline {section}{\numberline {10.7}前沿挑战与开放问题}{203}{section.10.7}%
+\contentsline {subsection}{\numberline {10.7.1}动作对齐与可执行性鸿沟}{203}{subsection.10.7.1}%
+\contentsline {subsection}{\numberline {10.7.2}长时程记忆与闭环误差累积}{203}{subsection.10.7.2}%
+\contentsline {subsection}{\numberline {10.7.3}物理约束与因果推理的缺失}{204}{subsection.10.7.3}%
+\contentsline {subsection}{\numberline {10.7.4}实时控制与推理效率的权衡}{204}{subsection.10.7.4}%
+\contentsline {subsection}{\numberline {10.7.5}数据壁垒与跨具身泛化}{204}{subsection.10.7.5}%
+\contentsline {section}{\numberline {10.8}本章小结}{204}{section.10.8}%
+\contentsline {section}{第十章\nobreakspace {}练习}{205}{section*.161}%
+\contentsline {section}{本章参考文献}{206}{section*.161}%
+\contentsline {chapter}{\numberline {第十一章}自动驾驶世界模型}{210}{chapter.11}%
+\contentsline {section}{\numberline {11.1}自动驾驶世界模型的核心作用与设计轴}{211}{section.11.1}%
+\contentsline {subsection}{\numberline {11.1.1}场景理解与表征学习}{212}{subsection.11.1.1}%
+\contentsline {subsubsection}{\numberline {11.1.1.1}为什么需要结构化中间表征}{212}{subsubsection.11.1.1.1}%
+\contentsline {subsubsection}{\numberline {11.1.1.2}BEV 表征：两种投影范式}{212}{subsubsection.11.1.1.2}%
+\contentsline {subsubsection}{\numberline {11.1.1.3}占据栅格：从二维到三维的几何升级}{214}{subsubsection.11.1.1.3}%
+\contentsline {subsubsection}{\numberline {11.1.1.4}表征选择的基本权衡}{214}{subsubsection.11.1.1.4}%
+\contentsline {subsection}{\numberline {11.1.2}未来状态预测与行为推理}{214}{subsection.11.1.2}%
+\contentsline {subsubsection}{\numberline {11.1.2.1}为什么驾驶场景的预测比通用世界模型更难}{214}{subsubsection.11.1.2.1}%
+\contentsline {subsubsection}{\numberline {11.1.2.2}WM-MoE：面向 corner case 的混合专家世界模型}{214}{subsubsection.11.1.2.2}%
+\contentsline {subsubsection}{\numberline {11.1.2.3}动作条件滚动：行为推理的核心操作}{215}{subsubsection.11.1.2.3}%
+\contentsline {subsection}{\numberline {11.1.3}安全验证与闭环测试}{216}{subsection.11.1.3}%
+\contentsline {subsubsection}{\numberline {11.1.3.1}为什么安全验证需要世界模型}{216}{subsubsection.11.1.3.1}%
+\contentsline {subsubsection}{\numberline {11.1.3.2}对抗场景生成：从“制造碰撞”到“因果推理”}{216}{subsubsection.11.1.3.2}%
+\contentsline {subsubsection}{\numberline {11.1.3.3}闭环评测的必要性}{217}{subsubsection.11.1.3.3}%
+\contentsline {subsubsection}{\numberline {11.1.3.4}一个必要的警示：感知-功能差距}{217}{subsubsection.11.1.3.4}%
+\contentsline {subsection}{\numberline {11.1.4}三个设计轴：本章的取舍框架}{217}{subsection.11.1.4}%
+\contentsline {section}{\numberline {11.2}驾驶场景生成：模态分类与生成机制趋同}{218}{section.11.2}%
+\contentsline {subsection}{\numberline {11.2.1}基于图像的生成}{219}{subsection.11.2.1}%
+\contentsline {subsubsection}{\numberline {11.2.1.1}要解决什么问题：为什么先做 RGB 图像}{219}{subsubsection.11.2.1.1}%
+\contentsline {subsubsection}{\numberline {11.2.1.2}DriveDreamer：用结构化条件约束生成空间}{219}{subsubsection.11.2.1.2}%
+\contentsline {subsubsection}{\numberline {11.2.1.3}Drive-WM：多视角一致性与“兼容规划”的定位}{220}{subsubsection.11.2.1.3}%
+\contentsline {subsection}{\numberline {11.2.2}基于 BEV 的生成}{220}{subsection.11.2.2}%
+\contentsline {subsubsection}{\numberline {11.2.2.1}BEV 作为生成空间的理由与代价}{220}{subsubsection.11.2.2.1}%
+\contentsline {subsubsection}{\numberline {11.2.2.2}FIERY：概率预测与多模态未来}{220}{subsubsection.11.2.2.2}%
+\contentsline {subsubsection}{\numberline {11.2.2.3}GenAD：生成式端到端与场景 token 化}{221}{subsubsection.11.2.2.3}%
+\contentsline {subsection}{\numberline {11.2.3}基于占据栅格的生成}{221}{subsection.11.2.3}%
+\contentsline {subsubsection}{\numberline {11.2.3.1}为什么需要三维占据：BEV 压扁之后留下的缺口}{221}{subsubsection.11.2.3.1}%
+\contentsline {subsubsection}{\numberline {11.2.3.2}Drive-OccWorld：视觉中心的 4D 占据预测与规划耦合}{222}{subsubsection.11.2.3.2}%
+\contentsline {subsubsection}{\numberline {11.2.3.3}OccTENS：时间下一尺度预测与长时可控生成}{222}{subsubsection.11.2.3.3}%
+\contentsline {subsection}{\numberline {11.2.4}以占据为枢纽的多模态生成}{223}{subsection.11.2.4}%
+\contentsline {subsubsection}{\numberline {11.2.4.1}点云生成的独特困难}{223}{subsubsection.11.2.4.1}%
+\contentsline {subsubsection}{\numberline {11.2.4.2}UniScene：以占据为枢纽的多模态渐进生成}{223}{subsubsection.11.2.4.2}%
+\contentsline {subsection}{\numberline {11.2.5}生成机制的趋同：自回归与扩散的融合}{223}{subsection.11.2.5}%
+\contentsline {subsubsection}{\numberline {11.2.5.1}自回归的贡献与瓶颈}{223}{subsubsection.11.2.5.1}%
+\contentsline {subsubsection}{\numberline {11.2.5.2}扩散的贡献与瓶颈}{224}{subsubsection.11.2.5.2}%
+\contentsline {subsubsection}{\numberline {11.2.5.3}反应式因果生成：融合的第三种形态}{224}{subsubsection.11.2.5.3}%
+\contentsline {subsubsection}{\numberline {11.2.5.4}融合的三种形态与共同判断}{224}{subsubsection.11.2.5.4}%
+\contentsline {section}{\numberline {11.3}GAIA 系列：从 GAIA-1 到 GAIA-2}{225}{section.11.3}%
+\contentsline {subsection}{\numberline {11.3.1}GAIA-1：离散 Token 自回归世界模型}{226}{subsection.11.3.1}%
+\contentsline {subsubsection}{\numberline {11.3.1.1}要解决什么问题：把驾驶世界模型变成序列预测}{226}{subsubsection.11.3.1.1}%
+\contentsline {subsubsection}{\numberline {11.3.1.2}核心机制：三组件架构与自回归序列预测}{226}{subsubsection.11.3.1.2}%
+\contentsline {subsubsection}{\numberline {11.3.1.3}训练数据、规模与涌现能力}{226}{subsubsection.11.3.1.3}%
+\contentsline {subsubsection}{\numberline {11.3.1.4}GAIA-1 的边界}{227}{subsubsection.11.3.1.4}%
+\contentsline {subsection}{\numberline {11.3.2}GAIA-2：潜在扩散可控多视角世界模型}{227}{subsection.11.3.2}%
+\contentsline {subsubsection}{\numberline {11.3.2.1}要解决什么问题：从“能生成”到“能按规格生成”}{227}{subsubsection.11.3.2.1}%
+\contentsline {subsubsection}{\numberline {11.3.2.2}核心机制：潜在扩散架构与结构化条件注入}{227}{subsubsection.11.3.2.2}%
+\contentsline {subsubsection}{\numberline {11.3.2.3}多相机时空一致性}{228}{subsubsection.11.3.2.3}%
+\contentsline {subsubsection}{\numberline {11.3.2.4}地理多样性与长时稳定生成}{228}{subsubsection.11.3.2.4}%
+\contentsline {subsubsection}{\numberline {11.3.2.5}安全场景验证：从“能生成”到“能安全地生成”}{228}{subsubsection.11.3.2.5}%
+\contentsline {subsection}{\numberline {11.3.3}两代模型的演进逻辑与边界}{228}{subsection.11.3.3}%
+\contentsline {section}{\numberline {11.4}驾驶世界模型的鲁棒性分析}{229}{section.11.4}%
+\contentsline {subsection}{\numberline {11.4.1}鲁棒性为何是驾驶世界模型的核心挑战}{229}{subsection.11.4.1}%
+\contentsline {subsubsection}{\numberline {11.4.1.1}与通用世界模型的区别：安全性约束}{229}{subsubsection.11.4.1.1}%
+\contentsline {subsubsection}{\numberline {11.4.1.2}驾驶世界模型特有的扰动来源}{229}{subsubsection.11.4.1.2}%
+\contentsline {subsection}{\numberline {11.4.2}渐进鲁棒性框架：从 1.0 到 3.0}{229}{subsection.11.4.2}%
+\contentsline {subsection}{\numberline {11.4.3}鲁棒性提升的四条技术路径}{231}{subsection.11.4.3}%
+\contentsline {subsubsection}{\numberline {11.4.3.1}车辆动力学解耦}{231}{subsubsection.11.4.3.1}%
+\contentsline {subsubsection}{\numberline {11.4.3.2}混合专家与 LLM 先验：面向 corner case}{231}{subsubsection.11.4.3.2}%
+\contentsline {subsubsection}{\numberline {11.4.3.3}无奖励预训练：提升分布偏移下的泛化}{232}{subsubsection.11.4.3.3}%
+\contentsline {subsubsection}{\numberline {11.4.3.4}对抗自博弈与分布外泛化}{232}{subsubsection.11.4.3.4}%
+\contentsline {subsection}{\numberline {11.4.4}鲁棒性评测的边界与开放问题}{232}{subsection.11.4.4}%
+\contentsline {section}{\numberline {11.5}闭环仿真与多轴评估：从单一成功率到分轴诊断}{232}{section.11.5}%
+\contentsline {subsection}{\numberline {11.5.1}从开环精度到闭环任务成功率}{232}{subsection.11.5.1}%
+\contentsline {subsubsection}{\numberline {11.5.1.1}开环评测的根本局限}{232}{subsubsection.11.5.1.1}%
+\contentsline {subsubsection}{\numberline {11.5.1.2}闭环评测的定义与代价}{233}{subsubsection.11.5.1.2}%
+\contentsline {subsubsection}{\numberline {11.5.1.3}Bench2Drive 与开环-闭环鸿沟的实证}{233}{subsubsection.11.5.1.3}%
+\contentsline {subsection}{\numberline {11.5.2}HUGSIM：基于 3D 高斯泼溅的闭环仿真}{234}{subsection.11.5.2}%
+\contentsline {subsubsection}{\numberline {11.5.2.1}要解决什么问题：闭环仿真需要“真实感 + 可交互”}{234}{subsubsection.11.5.2.1}%
+\contentsline {subsubsection}{\numberline {11.5.2.2}核心机制：3DGS 重建 + 实时渲染 + 闭环交互}{234}{subsubsection.11.5.2.2}%
+\contentsline {subsubsection}{\numberline {11.5.2.3}基准覆盖与局限}{234}{subsubsection.11.5.2.3}%
+\contentsline {subsection}{\numberline {11.5.3}多轴评估：WorldLens 与 NAVSIM v2}{235}{subsection.11.5.3}%
+\contentsline {subsubsection}{\numberline {11.5.3.1}为什么要从“一个分数”走向“一组诊断”}{235}{subsubsection.11.5.3.1}%
+\contentsline {subsubsection}{\numberline {11.5.3.2}WorldLens：五维全谱评估}{235}{subsubsection.11.5.3.2}%
+\contentsline {subsubsection}{\numberline {11.5.3.3}NAVSIM v2：EPDMS 与 navhard 分割}{236}{subsubsection.11.5.3.3}%
+\contentsline {subsection}{\numberline {11.5.4}WoTE：基于 BEV 世界模型的在线轨迹评估}{236}{subsection.11.5.4}%
+\contentsline {subsubsection}{\numberline {11.5.4.1}要解决什么问题：端到端驾驶需要在线轨迹评估}{236}{subsubsection.11.5.4.1}%
+\contentsline {subsubsection}{\numberline {11.5.4.2}核心机制：BEV 世界模型 + 轨迹评估}{236}{subsubsection.11.5.4.2}%
+\contentsline {subsubsection}{\numberline {11.5.4.3}边界}{237}{subsubsection.11.5.4.3}%
+\contentsline {subsection}{\numberline {11.5.5}闭环评测的统计显著性与成本-效益权衡}{237}{subsection.11.5.5}%
+\contentsline {subsubsection}{\numberline {11.5.5.1}为什么闭环评测需要统计显著性分析}{237}{subsubsection.11.5.5.1}%
+\contentsline {subsubsection}{\numberline {11.5.5.2}成本-效益权衡}{237}{subsubsection.11.5.5.2}%
+\contentsline {section}{\numberline {11.6}决策对齐的端到端世界模型：从潜在预测到规划形塑表征}{237}{section.11.6}%
+\contentsline {subsection}{\numberline {11.6.1}范式转变：从“预测未来”到“决策对齐”}{238}{subsection.11.6.1}%
+\contentsline {subsubsection}{\numberline {11.6.1.1}关键概念辨析：预测精度不等于决策效用}{238}{subsubsection.11.6.1.1}%
+\contentsline {subsubsection}{\numberline {11.6.1.2}第二代范式：决策对齐的世界模型}{238}{subsubsection.11.6.1.2}%
+\contentsline {subsection}{\numberline {11.6.2}第一代基础：潜在世界模型 + 规划}{238}{subsection.11.6.2}%
+\contentsline {subsection}{\numberline {11.6.3}规划形塑表征：PlanWAM 的“主动塑造”}{239}{subsection.11.6.3}%
+\contentsline {subsubsection}{\numberline {11.6.3.1}核心机制：用规划目标塑造未来表征}{239}{subsubsection.11.6.3.1}%
+\contentsline {subsubsection}{\numberline {11.6.3.2}训练机制：从“事后”到“事前”的蒸馏}{239}{subsubsection.11.6.3.2}%
+\contentsline {subsection}{\numberline {11.6.4}条件化耦合：ForeDrive 与 DriveFuture 的“非对称”与“显式条件”}{239}{subsection.11.6.4}%
+\contentsline {subsubsection}{\numberline {11.6.4.1}ForeDrive：非对称耦合与多尺度未来上下文}{239}{subsubsection.11.6.4.1}%
+\contentsline {subsubsection}{\numberline {11.6.4.2}DriveFuture：显式条件化与“未来感知”的规划}{240}{subsubsection.11.6.4.2}%
+\contentsline {subsection}{\numberline {11.6.5}动作特定决策信息性：DA-WAM 的“个体化”未来}{240}{subsection.11.6.5}%
+\contentsline {subsection}{\numberline {11.6.6}推理时极简与全面推理：ReDrive 与 EponaV2}{241}{subsection.11.6.6}%
+\contentsline {subsubsection}{\numberline {11.6.6.1}ReDrive：训练时重塑，推理时极简}{241}{subsubsection.11.6.6.1}%
+\contentsline {subsubsection}{\numberline {11.6.6.2}EponaV2：从“图像预测”到“全面未来推理”}{242}{subsubsection.11.6.6.2}%
+\contentsline {subsection}{\numberline {11.6.7}第二代端到端世界模型的共同启示}{242}{subsection.11.6.7}%
+\contentsline {section}{\numberline {11.7}自动驾驶 WAM/WAIM：DAWN 与可诊断的世界-动作交互}{242}{section.11.7}%
+\contentsline {subsection}{\numberline {11.7.1}从 WAM 到 WAIM：核心概念与本质区别}{243}{subsection.11.7.1}%
+\contentsline {subsubsection}{\numberline {11.7.1.1}WAM 的两种形态及其共同局限}{243}{subsubsection.11.7.1.1}%
+\contentsline {subsubsection}{\numberline {11.7.1.2}WAIM 的核心定义}{243}{subsubsection.11.7.1.2}%
+\contentsline {subsection}{\numberline {11.7.2}DAWN：WAIM 的参考实现与递归细化机制}{244}{subsection.11.7.2}%
+\contentsline {subsubsection}{\numberline {11.7.2.1}紧凑语义潜空间与双组件耦合}{244}{subsubsection.11.7.2.1}%
+\contentsline {subsubsection}{\numberline {11.7.2.2}递归细化：DAWN 与级联 WAM 的分水岭}{244}{subsubsection.11.7.2.2}%
+\contentsline {subsubsection}{\numberline {11.7.2.3}DAWN 的边界}{244}{subsubsection.11.7.2.3}%
+\contentsline {subsection}{\numberline {11.7.3}从 DAWN 到可诊断的 WAIM：三个关键延伸}{245}{subsection.11.7.3}%
+\contentsline {subsubsection}{\numberline {11.7.3.1}SimVTA：仿真接地的监督信号}{245}{subsubsection.11.7.3.1}%
+\contentsline {subsubsection}{\numberline {11.7.3.2}FFDC-WAM：何时相信递归产生的想象}{245}{subsubsection.11.7.3.2}%
+\contentsline {subsubsection}{\numberline {11.7.3.3}ReWAM：从“自车-世界”交互到“自车-他车”交互}{246}{subsubsection.11.7.3.3}%
+\contentsline {subsection}{\numberline {11.7.4}WAIM 的边界与开放问题}{246}{subsection.11.7.4}%
+\contentsline {section}{\numberline {11.8}前沿挑战与开放问题}{247}{section.11.8}%
+\contentsline {subsection}{\numberline {11.8.1}长尾场景覆盖：从“生成危险”到“学会危险”}{247}{subsection.11.8.1}%
+\contentsline {subsubsection}{\numberline {11.8.1.1}问题诊断：长尾为什么不能靠“更多数据”解决}{247}{subsubsection.11.8.1.1}%
+\contentsline {subsubsection}{\numberline {11.8.1.2}技术路线一：解耦扩散与可控危险生成}{248}{subsubsection.11.8.1.2}%
+\contentsline {subsubsection}{\numberline {11.8.1.3}技术路线二：反事实合成与“诚实的”世界模型}{248}{subsubsection.11.8.1.3}%
+\contentsline {subsubsection}{\numberline {11.8.1.4}边界与开放问题}{248}{subsubsection.11.8.1.4}%
+\contentsline {subsection}{\numberline {11.8.2}实时性与计算效率：从“缩小模型”到“改变知识的存在形式”}{249}{subsection.11.8.2}%
+\contentsline {subsubsection}{\numberline {11.8.2.1}问题诊断：实时性不是单纯的“加速”}{249}{subsubsection.11.8.2.1}%
+\contentsline {subsubsection}{\numberline {11.8.2.2}技术路线一：推理时压缩与流式生成}{249}{subsubsection.11.8.2.2}%
+\contentsline {subsubsection}{\numberline {11.8.2.3}技术路线二：训练时内化，推理时丢弃世界模型}{249}{subsubsection.11.8.2.3}%
+\contentsline {subsubsection}{\numberline {11.8.2.4}边界与开放问题}{249}{subsubsection.11.8.2.4}%
+\contentsline {subsection}{\numberline {11.8.3}仿真到真实的差距：从“域随机化”到“把仿真当作有偏先验”}{249}{subsection.11.8.3}%
+\contentsline {subsubsection}{\numberline {11.8.3.1}问题诊断：Sim2Real 不是“让仿真更真”}{249}{subsubsection.11.8.3.1}%
+\contentsline {subsubsection}{\numberline {11.8.3.2}技术路线一：可控世界生成与数据富集}{249}{subsubsection.11.8.3.2}%
+\contentsline {subsubsection}{\numberline {11.8.3.3}技术路线二：把仿真当作有偏先验}{250}{subsubsection.11.8.3.3}%
+\contentsline {subsubsection}{\numberline {11.8.3.4}边界与开放问题}{250}{subsubsection.11.8.3.4}%
+\contentsline {subsection}{\numberline {11.8.4}安全与可解释性：从“事后解释”到“架构内建的可审计性”}{250}{subsection.11.8.4}%
+\contentsline {subsubsection}{\numberline {11.8.4.1}问题诊断：可解释性不是“锦上添花”，而是监管前提}{250}{subsubsection.11.8.4.1}%
+\contentsline {subsubsection}{\numberline {11.8.4.2}技术路线一：稀疏世界模型与逐实例安全推理}{250}{subsubsection.11.8.4.2}%
+\contentsline {subsubsection}{\numberline {11.8.4.3}技术路线二：因果分解与监管对齐的表征}{250}{subsubsection.11.8.4.3}%
+\contentsline {subsubsection}{\numberline {11.8.4.4}边界与开放问题}{251}{subsubsection.11.8.4.4}%
+\contentsline {subsection}{\numberline {11.8.5}四个挑战的共同判断与三个设计轴的收束}{251}{subsection.11.8.5}%
+\contentsline {section}{\numberline {11.9}本章小结}{251}{section.11.9}%
+\contentsline {section}{第十一章\nobreakspace {}练习}{252}{section*.204}%
+\contentsline {section}{本章参考文献}{253}{section*.204}%
+\contentsline {chapter}{\numberline {第十二章}多智能体世界模型}{257}{chapter.12}%
+\contentsline {section}{\numberline {12.1}从单智能体信念到联合信念}{258}{section.12.1}%
+\contentsline {subsection}{\numberline {12.1.1}联合动作改变了转移}{258}{subsection.12.1.1}%
+\contentsline {subsection}{\numberline {12.1.2}成对信念为什么会成为规模约束}{259}{subsection.12.1.2}%
+\contentsline {subsection}{\numberline {12.1.3}三种常见近似}{259}{subsection.12.1.3}%
+\contentsline {section}{\numberline {12.2}共享世界模型与分散世界模型}{260}{section.12.2}%
+\contentsline {subsection}{\numberline {12.2.1}共享世界模型}{260}{subsection.12.2.1}%
+\contentsline {subsection}{\numberline {12.2.2}分散世界模型}{260}{subsection.12.2.2}%
+\contentsline {subsection}{\numberline {12.2.3}如何选择}{260}{subsection.12.2.3}%
+\contentsline {section}{\numberline {12.3}多智能体视频世界模型}{261}{section.12.3}%
+\contentsline {subsection}{\numberline {12.3.1}Solaris：从单人到多人的 Minecraft 世界模型}{261}{subsection.12.3.1}%
+\contentsline {subsection}{\numberline {12.3.2}Prisma-World：几何感知的联合画面还原}{262}{subsection.12.3.2}%
+\contentsline {subsection}{\numberline {12.3.3}MultiGen：共享外部记忆上的多人滚动}{262}{subsection.12.3.3}%
+\contentsline {subsection}{\numberline {12.3.4}CoWorld：真实双人视角与多人对战的统一接口}{262}{subsection.12.3.4}%
+\contentsline {section}{\numberline {12.4}意图对齐、计划对齐与通信约束}{263}{section.12.4}%
+\contentsline {subsection}{\numberline {12.4.1}看见同一场景仍可能协调失败}{263}{subsection.12.4.1}%
+\contentsline {subsection}{\numberline {12.4.2}信念世界与通信}{264}{subsection.12.4.2}%
+\contentsline {subsection}{\numberline {12.4.3}协调行动}{264}{subsection.12.4.3}%
+\contentsline {section}{\numberline {12.5}驾驶中的共享世界模型}{265}{section.12.5}%
+\contentsline {section}{\numberline {12.6}规范一致性与滚动时检查}{265}{section.12.6}%
+\contentsline {subsection}{\numberline {12.6.1}社会世界里的转移还受规范约束}{265}{subsection.12.6.1}%
+\contentsline {subsection}{\numberline {12.6.2}为什么要在滚动时检查}{265}{subsection.12.6.2}%
+\contentsline {section}{\numberline {12.7}评测缺口与开放问题}{266}{section.12.7}%
+\contentsline {section}{\numberline {12.8}本章小结}{267}{section.12.8}%
+\contentsline {section}{第十二章\nobreakspace {}练习}{267}{section*.218}%
+\contentsline {section}{本章参考文献}{268}{section*.218}%
+\contentsline {part}{第四单元\hspace {1em}评测与部署单元}{269}{part.4}%
+\contentsline {chapter}{\numberline {第十三章}评测、部署与展望}{270}{chapter.13}%
+\contentsline {section}{\numberline {13.1}世界模型评测的困难与统一评测框架}{271}{section.13.1}%
+\contentsline {subsection}{\numberline {13.1.1}四类评测困难}{271}{subsection.13.1.1}%
+\contentsline {subsection}{\numberline {13.1.2}L0-L7 评测阶梯：从工件质量到决策效用}{272}{subsection.13.1.2}%
+\contentsline {subsection}{\numberline {13.1.3}五维能力框架：评什么能力}{274}{subsection.13.1.3}%
+\contentsline {subsection}{\numberline {13.1.4}三者映射：能力维度 $\times $ 证据阶梯 $\times $ 基准}{276}{subsection.13.1.4}%
+\contentsline {subsection}{\numberline {13.1.5}基准选择决策树与最小报告规范}{277}{subsection.13.1.5}%
+\contentsline {subsection}{\numberline {13.1.6}全书失败模式与 L0--L7 阶梯的映射}{279}{subsection.13.1.6}%
+\contentsline {section}{\numberline {13.2}代表性基准：分类剖析与设计动机}{279}{section.13.2}%
+\contentsline {subsection}{\numberline {13.2.1}视频生成类基准：物理法则的试金石}{279}{subsection.13.2.1}%
+\contentsline {subsubsection}{\numberline {13.2.1.1}WorldModelBench：多维度人类偏好的规模化}{280}{subsubsection.13.2.1.1}%
+\contentsline {subsubsection}{\numberline {13.2.1.2}Physics-IQ 与 Last Exam：受控物理场景测试}{280}{subsubsection.13.2.1.2}%
+\contentsline {subsection}{\numberline {13.2.2}具身与自动驾驶类基准：闭环任务与感知--功能差距}{280}{subsection.13.2.2}%
+\contentsline {subsubsection}{\numberline {13.2.2.1}World-in-World 与 WorldArena：揭示感知--功能差距}{280}{subsubsection.13.2.2.1}%
+\contentsline {subsubsection}{\numberline {13.2.2.2}HUGSIM 与 Bench2Drive：真实驾驶的闭环考场}{281}{subsubsection.13.2.2.2}%
+\contentsline {subsection}{\numberline {13.2.3}3D/4D 与通用交互类基准：持续状态与时空一致性}{281}{subsection.13.2.3}%
+\contentsline {subsubsection}{\numberline {13.2.3.1}WRBench：持续状态核的缺失}{281}{subsubsection.13.2.3.1}%
+\contentsline {subsubsection}{\numberline {13.2.3.2}iWorld-Bench：交互动作接口的统一}{281}{subsubsection.13.2.3.2}%
+\contentsline {subsubsection}{\numberline {13.2.3.3}WorldScore 与 4DWorldBench：三维几何的统一}{281}{subsubsection.13.2.3.3}%
+\contentsline {subsection}{\numberline {13.2.4}基准的局限与批判性使用}{282}{subsection.13.2.4}%
+\contentsline {section}{\numberline {13.3}闭环评测：从开环精度到任务成功率的范式转变}{282}{section.13.3}%
+\contentsline {subsection}{\numberline {13.3.1}开环评测的局限与闭环评测的定义}{282}{subsection.13.3.1}%
+\contentsline {subsubsection}{\numberline {13.3.1.1}为什么开环高分说明不了闭环表现？}{282}{subsubsection.13.3.1.1}%
+\contentsline {subsubsection}{\numberline {13.3.1.2}闭环评测的形式化定义与三大要素}{282}{subsubsection.13.3.1.2}%
+\contentsline {subsection}{\numberline {13.3.2}代表性闭环平台的深度解析}{283}{subsection.13.3.2}%
+\contentsline {subsubsection}{\numberline {13.3.2.1}World-in-World：在线规划框架与三大反直觉发现}{283}{subsubsection.13.3.2.1}%
+\contentsline {subsubsection}{\numberline {13.3.2.2}HUGSIM：基于 3DGS 的高保真自动驾驶闭环}{284}{subsubsection.13.3.2.2}%
+\contentsline {subsubsection}{\numberline {13.3.2.3}Bench2Drive：揭示开环-闭环鸿沟}{284}{subsubsection.13.3.2.3}%
+\contentsline {subsection}{\numberline {13.3.3}统计显著性、成本与效益的权衡}{284}{subsection.13.3.3}%
+\contentsline {subsubsection}{\numberline {13.3.3.1}为什么闭环评测必须引入统计显著性？}{284}{subsubsection.13.3.3.1}%
+\contentsline {subsubsection}{\numberline {13.3.3.2}分层评测的成本-效益策略}{284}{subsubsection.13.3.3.2}%
+\contentsline {section}{\numberline {13.4}部署约束与系统栈：从论文走向物理世界}{284}{section.13.4}%
+\contentsline {subsection}{\numberline {13.4.1}部署约束矩阵：实时性、内存与能耗的不可能三角}{284}{subsection.13.4.1}%
+\contentsline {subsection}{\numberline {13.4.2}系统栈与运行时优化}{285}{subsection.13.4.2}%
+\contentsline {subsection}{\numberline {13.4.3}失败模式与线上监控机制}{285}{subsection.13.4.3}%
+\contentsline {section}{\numberline {13.5}测试时适应、后训练与持续学习}{286}{section.13.5}%
+\contentsline {subsection}{\numberline {13.5.1}TTT (Test-Time Training)：推理时的快速内循环}{287}{subsection.13.5.1}%
+\contentsline {subsubsection}{\numberline {13.5.1.1}双层训练结构}{287}{subsubsection.13.5.1.1}%
+\contentsline {subsection}{\numberline {13.5.2}TTT 在世界模型中的典型应用}{287}{subsection.13.5.2}%
+\contentsline {subsubsection}{\numberline {13.5.2.1}WorldAgen：统一 VLA 框架的实时适应}{287}{subsubsection.13.5.2.1}%
+\contentsline {subsubsection}{\numberline {13.5.2.2}JEPA-TTT：潜在空间动力学更新}{288}{subsubsection.13.5.2.2}%
+\contentsline {subsubsection}{\numberline {13.5.2.3}WAM-TTT：通过人类视频快速适应}{288}{subsubsection.13.5.2.3}%
+\contentsline {subsection}{\numberline {13.5.3}持续学习与 AdaJEPA：突破 MPC 闭环}{288}{subsection.13.5.3}%
+\contentsline {subsection}{\numberline {13.5.4}后训练：从“适应”走向“进化”（RLVR）}{288}{subsection.13.5.4}%
+\contentsline {section}{\numberline {13.6}计算效率与缩放定律：从推理加速到数据飞轮}{289}{section.13.6}%
+\contentsline {subsection}{\numberline {13.6.1}测试时扩展：用“思考时间”换取预测质量}{289}{subsection.13.6.1}%
+\contentsline {subsubsection}{\numberline {13.6.1.1}SWIFT：世界基础模型的过程级推理}{289}{subsubsection.13.6.1.1}%
+\contentsline {subsection}{\numberline {13.6.2}高效推理技术：压缩、缓存、蒸馏与硬件协同}{289}{subsection.13.6.2}%
+\contentsline {subsubsection}{\numberline {13.6.2.1}极致压缩：CompACT}{290}{subsubsection.13.6.2.1}%
+\contentsline {subsubsection}{\numberline {13.6.2.2}动态跳过与特征缓存：WorldCache 与 DISK}{290}{subsubsection.13.6.2.2}%
+\contentsline {subsubsection}{\numberline {13.6.2.3}步级蒸馏：Flash-WAM 与 WAMJET}{290}{subsubsection.13.6.2.3}%
+\contentsline {subsubsection}{\numberline {13.6.2.4}软硬件协同：MoWorld}{290}{subsubsection.13.6.2.4}%
+\contentsline {subsection}{\numberline {13.6.3}数据缩放：交互数据往往比参数更紧缺}{290}{subsection.13.6.3}%
+\contentsline {subsubsection}{\numberline {13.6.3.1}数据的质量与飞轮效应}{291}{subsubsection.13.6.3.1}%
+\contentsline {section}{\numberline {13.7}核心挑战与评测缺口：通向通用世界模型的四项尚未解决的能力}{291}{section.13.7}%
+\contentsline {subsection}{\numberline {13.7.1}挑战一：持续状态核（Persistent State Core）的缺失}{291}{subsection.13.7.1}%
+\contentsline {subsection}{\numberline {13.7.2}挑战二：长时程一致性与误差累积（Error Accumulation）}{292}{subsection.13.7.2}%
+\contentsline {subsection}{\numberline {13.7.3}挑战三：因果结构与物理约束的嵌入}{292}{subsection.13.7.3}%
+\contentsline {subsection}{\numberline {13.7.4}挑战四：跨尺度建模（Cross-scale Modeling）}{293}{subsection.13.7.4}%
+\contentsline {subsection}{\numberline {13.7.5}挑战与设计目标的映射：跨越前后章的桥梁}{293}{subsection.13.7.5}%
+\contentsline {section}{\numberline {13.8}从专家模型到通用世界模型的技术路线图}{293}{section.13.8}%
+\contentsline {subsection}{\numberline {13.8.1}当前现状：繁荣的专家模型孤岛}{293}{subsection.13.8.1}%
+\contentsline {subsection}{\numberline {13.8.2}三阶段演进路线：从专用模型到通用模型}{294}{subsection.13.8.2}%
+\contentsline {subsubsection}{\numberline {13.8.2.1}阶段一：跨任务泛化（Cross-Task Generalization）}{294}{subsubsection.13.8.2.1}%
+\contentsline {subsubsection}{\numberline {13.8.2.2}阶段二：跨领域与跨具身泛化（Cross-Domain Generalization）}{294}{subsubsection.13.8.2.2}%
+\contentsline {subsubsection}{\numberline {13.8.2.3}阶段三：通用世界模型（General World Model）}{294}{subsubsection.13.8.2.3}%
+\contentsline {subsection}{\numberline {13.8.3}关键支撑技术：通用世界模型技术栈}{294}{subsection.13.8.3}%
+\contentsline {section}{\numberline {13.9}安全、伦理与治理}{295}{section.13.9}%
+\contentsline {subsection}{\numberline {13.9.1}威胁模型与失效代价}{295}{subsection.13.9.1}%
+\contentsline {subsection}{\numberline {13.9.2}全生命周期的风险治理框架}{296}{subsection.13.9.2}%
+\contentsline {subsection}{\numberline {13.9.3}监管、审计与哲学反思}{296}{subsection.13.9.3}%
+\contentsline {section}{\numberline {13.10}本章小结}{297}{section.13.10}%
+\contentsline {section}{第十三章\nobreakspace {}练习}{297}{section*.249}%
+\contentsline {section}{本章参考文献}{298}{section*.249}%

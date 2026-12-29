@@ -1,0 +1,979 @@
+% 第7章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{状态空间模型与高效序列建模}
+\label{ch:ssm}
+\begin{refsection}
+
+\begin{introduction}
+  \item 状态空间模型基础：连续形式、离散化、递归形式与因果性
+  \item S4 与 HiPPO 初始化
+  \item Mamba 系列模型：选择机制、状态空间对偶与推理优先设计
+  \item RWKV 架构：时间混合、通道混合与 WKV 机制
+  \item SSM 世界模型：训练目标、动作条件化、代表架构与评测
+  \item SSM 与其他范式的融合
+  \item 局限与开放问题
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{数学基础}：写出 SSM 的连续形式、离散递归形式和卷积形式，说明双线性变换与 ZOH 的区别，解释离散化步长 $\Delta$ 的物理含义；
+  \item \textbf{架构演进}：说明 S4 的 HiPPO 初始化、Mamba 的选择机制、Mamba-2 的状态空间对偶、Mamba-3 的推理优先设计，以及 RWKV 的 WKV 机制；
+  \item \textbf{世界模型视角}：解释 SSM 作为世界模型时替代的是什么、训练目标是什么、动作如何条件化、如何支持多步滚动与闭环规划；
+  \item \textbf{偏差与诊断}：说明 SSM 的长程精确检索失效（状态压缩损失）与多步发散如何体现第2.3节的模型偏差主线，并能给出诊断指标；
+  \item \textbf{批判性判断}：从状态容量、长程检索、硬件依赖、滚动误差和动作条件化等维度，比较 SSM、RNN 与 Transformer 在世界模型中的优劣。
+\end{itemize}
+
+\vspace{\baselineskip}
+第4章介绍了以 RSSM 和 Dreamer 为代表的循环神经网络世界模型，其通过 GRU 维护确定性循环状态来捕捉历史信息。第5章介绍了视频生成世界模型，覆盖自回归与扩散两条路线；其中使用全局注意力的模型通过注意力捕捉长程依赖。第6章介绍了 JEPA 范式，在抽象表征空间中进行预测。这三条技术路线各有优势，但也面临共同的挑战：RNN 的循环结构难以并行训练，且在长序列中容易出现梯度消失；全局注意力的计算复杂度随序列长度呈二次增长，在处理长序列时面临计算瓶颈。
+
+状态空间模型（State Space Model, SSM）为解决上述问题提供了一条新的路径。SSM 源自控制理论中的动力系统，通过一组状态变量来捕捉系统状态随时间的连续变化。离散化后的 SSM 具有递归和卷积两种表示形式：在推理时通过递归更新高效处理序列数据，在训练时通过卷积或并行扫描实现并行计算。这种``训练时并行、推理时递归''的特性，使 SSM 在长序列建模上具有线性复杂度和良好的长期依赖捕捉能力\cite{gu2023mamba, comprehensive2026}。
+
+本章把 SSM 作为\textbf{世界模型的一条序列建模范式}。SSM 在世界模型中主要替代两类组件：一是 RSSM 中的确定性循环路径（GRU），二是视频生成/Transformer 世界模型中的长程时序记忆层。架构基础之后，重点是 SSM 如何作为世界模型工作，包括训练目标、动作条件化、多步滚动、代表架构与评测。
+
+为了直观理解 SSM 的工作机制，我们可以用“水箱系统”作类比。想象一个带有进水口和出水口的水箱：输入水流（$u(t)$）从进水口进入，水箱中的水位（$x(t)$）根据流入和流出的差值变化，出水口的水流（$y(t)$）由当前水位决定。水箱的容量和出水口的大小（由矩阵 $\mathbf{A}$、$\mathbf{B}$、$\mathbf{C}$ 描述）决定了系统的动态特性。这一类比将贯穿本章：递归形式对应“实时观测水位”，卷积形式对应“预测未来任意时刻的水位”，选择机制对应“根据水质决定是否蓄水”。
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：从序列建模到 SSM 世界模型}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+本章从 SSM 的数学基础出发，依次介绍 S4 与 HiPPO 初始化、Mamba 系列模型、RWKV 架构。在此基础上，本章将重点转向“SSM 作为世界模型”这一核心视角，系统讨论 SSM 世界模型的训练目标、动作条件化方式、代表架构（长上下文视频、MBRL、SSM-JEPA）以及多步滚动评测。随后，讨论 SSM 与 Transformer、JEPA、物理约束的融合路径，并分析其局限与开放问题。本章把 SSM 作为世界模型的一条序列建模范式来剖析。
+\end{tcolorbox}
+
+\textbf{本章定位与主线。} 按第1章的界定，SSM 本身不是独立的世界模型分支，而是作为\textbf{序列建模骨干}嵌入到决策型（如 MBRL）或预测式（如 SSM-JEPA）路线中。按第2章的主线，SSM 引人注目的优势在于其 \(O(N)\) 的线性复杂度，但其代价是\textbf{状态容量有限}：它把无限长的历史压缩进固定维度的潜状态中。这导致其特有的模型偏差形态，即\textbf{长程精确检索失效}（Long-range Retrieval Failure）。当任务需要在几百步后精确回忆某个特定细节（如迷宫的具体转弯坐标）时，SSM 可能会因状态压缩发生灾难性遗忘。本章将在 7.5、7.6、7.7 节反复呼应这一主线，并在习题中给出具体的诊断实验。
+
+
+\section{SSM 基础：连续形式、离散化、递归与卷积}
+
+{在连续时间域中，线性时不变（LTI）状态空间模型通过一阶线性微分方程将一维输入 $u(t)$ 经由 $N$ 维潜状态 $x(t)$ 映射为输出 $y(t)$：$x'(t) = \mathbf{A} x(t) + \mathbf{B} u(t)$，$y(t) = \mathbf{C} x(t) + \mathbf{D} u(t)$，其中 $\mathbf{A} \in \mathbb{R}^{N \times N}$、$\mathbf{B} \in \mathbb{R}^{N \times 1}$、$\mathbf{C} \in \mathbb{R}^{1 \times N}$，直通项 $\mathbf{D}$ 在深度学习 SSM 中常作为残差连接省略。为处理离散序列，需按步长 $\Delta$ 将其离散化。}
+
+\begin{definition}[状态空间模型的离散化] \label{def:ssm-discretization}
+将连续形式 SSM 离散化为递归形式：
+\begin{equation}
+   \label{eq:ssm-discrete}
+   \begin{aligned}
+   x_k &= \bar{\mathbf{A}} x_{k-1} + \bar{\mathbf{B}} u_k, \\
+   y_k &= \bar{\mathbf{C}} x_k,
+   \end{aligned}
+\end{equation}
+其中离散化后的矩阵为：
+\begin{equation}
+   \label{eq:discretization}
+   \bar{\mathbf{A}} = \left( \mathbf{I} - \frac{\Delta}{2} \mathbf{A} \right)^{-1} \left( \mathbf{I} + \frac{\Delta}{2} \mathbf{A} \right), \quad
+   \bar{\mathbf{B}} = \left( \mathbf{I} - \frac{\Delta}{2} \mathbf{A} \right)^{-1} \Delta \mathbf{B}, \quad
+   \bar{\mathbf{C}} = \mathbf{C}.
+\end{equation}
+上述离散化方法称为双线性变换（bilinear transform），是 S4 等 SSM 模型的标准离散化方式\cite{gu2022s4}。
+\end{definition}
+
+\textbf{什么是双线性变换？} 从直观上看，双线性变换本质上是利用\textbf{梯形积分法}来近似连续微分方程。对于连续方程 $x'(t) = \mathbf{A} x(t) + \mathbf{B} u(t)$，我们在一个步长 \(\Delta\) 内对两边进行积分，并利用梯形法则近似该区间的面积：
+\begin{equation}
+   x_k - x_{k-1} \approx \frac{\Delta}{2} \left( x'_k + x'_{k-1} \right).
+\end{equation}
+将微分方程代入上式，并假设输入在该步长内取当前值 \(u_k\)，经过移项和化简，即可得到式~\eqref{eq:discretization} 中的 $\bar{\mathbf{A}}$ 和 $\bar{\mathbf{B}}$。
+
+在频域（信号与系统）视角下，双线性变换相当于用 $s \approx \frac{2}{\Delta}\frac{z-1}{z+1}$ 的替换关系，将连续系统的拉普拉斯变量 \(s\) 映射到离散系统的 \(z\) 平面。这一数学映射具有一个极佳的性质：\textbf{它能把连续系统中稳定的极点（左半平面）完美映射到离散系统的单位圆内}。若连续系统稳定，双线性变换可保持离散系统的稳定性；实际计算仍取决于步长和数值实现。
+
+此外，相比于另一种常用的零阶保持（ZOH）离散化，双线性变换的公式中只包含\textbf{矩阵加法、乘法和求逆}（如 \(\mathbf{I} \pm \frac{\Delta}{2}\mathbf{A}\)），而不涉及{对一般稠密矩阵而言}高昂的矩阵指数运算 \(e^{\Delta \mathbf{A}}\)。这正是 GPU 张量运算最擅长的事，因此它在深度学习{}{的早期非对角结构化 SSM（如 S4）}中被广泛采用。
+
+\begin{note}
+离散化步长 $\Delta$ 的物理含义是“采样的时间间隔”。
+\end{note}
+
+除双线性变换外，零阶保持（Zero-Order Hold, ZOH）是另一种常用的离散化方法。ZOH 假设输入 \(u(t)\) 在每个时间步内保持为常数，离散化后的矩阵为：
+\begin{equation}
+   \label{eq:zoh}
+   \bar{\mathbf{A}}_{\text{ZOH}} = \exp(\Delta \mathbf{A}), \quad
+   \bar{\mathbf{B}}_{\text{ZOH}} = (\Delta \mathbf{A})^{-1}(\exp(\Delta \mathbf{A}) - \mathbf{I}) \Delta \mathbf{B}.
+\end{equation}
+对式~\eqref{eq:zoh} 的零阶保持离散化，在稳定的负实部状态矩阵 $\mathbf{A}$ 下，$\Delta$ 越大，状态衰减越快且当前输入权重越大，模型越倾向于重置历史并关注当前输入；$\Delta$ 越小，则 $\bar{\mathbf{A}} \to \mathbf{I}$、$\bar{\mathbf{B}} \to \mathbf{0}$，模型越倾向于保留历史状态并忽略当前瞬时输入。Mamba 采用这种离散化，并把 $\Delta$ 进一步参数化为输入的函数，形成了“选择机制”。
+
+双线性变换和 ZOH 各有优劣：ZOH 在物理上更符合“保持输入不变”的假设，但{对稠密矩阵}包含矩阵指数运算；而双线性变换在数值上更稳定，且完全由矩阵的基础代数运算构成，计算效率更高。{}{早期非对角结构化 SSM（如 S4）主要使用双线性变换；而 Mamba 等采用对角状态矩阵 $\mathbf{A}$ 的模型则主要采用 ZOH（此时 $\exp(\Delta \mathbf{A})$ 退化为逐元素指数运算，实现中常对 $\bar{\mathbf{B}}$ 用一阶欧拉近似 $\bar{\mathbf{B}} \approx \Delta \mathbf{B}$）。}
+
+\subsection{递归形式、卷积形式与因果性}
+
+将递归形式展开，可以得到 SSM 的卷积形式。迭代展开递归方程：
+\begin{equation}
+   \label{eq:ssm-unroll}
+   \begin{aligned}
+   x_k &= \bar{\mathbf{A}}^k \bar{\mathbf{B}} u_0 + \bar{\mathbf{A}}^{k-1} \bar{\mathbf{B}} u_1 + \cdots + \bar{\mathbf{B}} u_k, \\
+   y_k &= \bar{\mathbf{C}} x_k = \bar{\mathbf{C}}\bar{\mathbf{A}}^k \bar{\mathbf{B}} u_0 + \bar{\mathbf{C}}\bar{\mathbf{A}}^{k-1} \bar{\mathbf{B}} u_1 + \cdots + \bar{\mathbf{C}}\bar{\mathbf{B}} u_k.
+   \end{aligned}
+\end{equation}
+
+可以看到，输出 $y_k$ 是输入 $u_k$ 的卷积结果。在信号处理中，这被称为\textbf{一维离散因果卷积}。其卷积核（也称冲激响应）为：
+\begin{equation}
+   \label{eq:ssm-kernel}
+   \bar{\mathbf{K}} = (\bar{\mathbf{K}}_0, \bar{\mathbf{K}}_1, \ldots, \bar{\mathbf{K}}_k),
+   \qquad
+   \bar{\mathbf{K}}_i = \bar{\mathbf{C}}\bar{\mathbf{A}}^i \bar{\mathbf{B}}.
+\end{equation}
+
+因此，SSM 的卷积形式为：
+\begin{equation}
+   \label{eq:ssm-convolution}
+   y_k = \bar{\mathbf{K}} * u_k = \sum_{i=0}^{k} \bar{\mathbf{K}}_i u_{k-i}.
+\end{equation}
+其中 \(*\) 表示卷积操作。由于卷积核 \(\bar{\mathbf{K}}\) 是通过 SSM 的参数 \((\bar{\mathbf{A}}, \bar{\mathbf{B}}, \bar{\mathbf{C}})\) 显式生成并计算的，这与传统 CNN 中通过反向传播学习的卷积核有本质区别。
+
+\subsubsection{为什么需要卷积形式？}
+递归形式（RNN 式）的致命缺点是\textbf{时间步之间存在严格的依赖}：要计算 \(y_{100}\)，必须先算完 \(y_{99}\)。这使得 GPU 无法发挥并行计算能力。而卷积形式将“串行递推”变成了“全局卷积”，只需知道输入序列 \(u\) 和预先算好的卷积核 \(\bar{\mathbf{K}}\)，就可以同时计算出所有的 \(y_k\)。
+
+然而，直接按照式~\eqref{eq:ssm-convolution} 暴力计算卷积，时间复杂度是 \(O(n^2)\)。对于长度为 1 万的序列，计算量将高达一亿次，依然无法接受。为了解决这个问题，SSM 引入了快速傅里叶变换。
+
+\subsubsection{快速傅里叶变换（FFT）的加速}
+根据信号处理中的\textbf{卷积定理}，频域里的逐点相乘，对应时域里的循环卷积。式~\eqref{eq:ssm-convolution} 中的 \(*\) 是线性因果卷积。计算时先把长度为 \(n\) 的 \(u\) 和 \(\bar{\mathbf{K}}\) 在末尾补零到至少 \(2n-1\)，再依次做 FFT、点乘和 IFFT；所得序列的前 \(n\) 个值就是因果卷积输出。补上的零把本会绕回序列开头的那段输出隔开。
+\begin{equation}
+   \label{eq:convolution-theorem}
+   y = \bar{\mathbf{K}} * u \quad \xrightarrow{\mathcal{F}} \quad \mathcal{F}(y) = \mathcal{F}(\bar{\mathbf{K}}) \odot \mathcal{F}(u),
+\end{equation}
+其中 \(\mathcal{F}\) 表示傅里叶变换，\(\odot\) 表示逐元素相乘。
+
+\textbf{快速傅里叶变换（Fast Fourier Transform, FFT）}是一种能够在 \(O(n \log n)\) 的时间复杂度内完成离散傅里叶变换的高效算法。借助 FFT，我们可以将计算流程改写为三步：
+\begin{enumerate}
+  \item \textbf{FFT}：将输入 \(u\) 和卷积核 \(\bar{\mathbf{K}}\) 分别通过 FFT 变换到频域（耗时 \(O(n \log n)\)）；
+  \item \textbf{点乘}：在频域中将两者逐点相乘（耗时 \(O(n)\)）；
+  \item \textbf{IFFT（逆变换）}：将频域结果通过逆 FFT 转换回时域，得到最终的 \(y\)（耗时 \(O(n \log n)\)）。
+\end{enumerate}
+
+这种“FFT $\to$ 点乘 $\to$ IFFT”的策略，将计算复杂度从 \(O(n^2)\) 降到了 \(O(n \log n)\)。这是 S4 等早期时不变 SSM 能够在超长序列（如 16k 长度）上高效并行训练的核心原因。
+
+\begin{remark}
+需要特别强调：\textbf{卷积形式与 FFT 加速只在“时不变 SSM”下成立}。Mamba 引入选择机制后，卷积核 \(\bar{\mathbf{K}}\) 随每个时间步的输入而变化，不再是一个固定的核，因此卷积定理失效。Mamba 因此不得不放弃 FFT，转而使用硬件感知的并行扫描（Parallel Scan）算法来训练（见第7.3.1节）。理解 FFT 的失效，是理解 Mamba 工程创新的关键。
+\end{remark}
+
+\textbf{因果性}。无论使用递归还是卷积，SSM 都是天然满足因果性的。从式~\eqref{eq:ssm-convolution} 可以看出，计算 \(y_k\) 时只累加了 \(i \in [0, k]\) 对应的 \(u_{k-i}\)，不涉及任何未来的输入 \(u_{k+1}, \ldots\)。这意味着 SSM 适合自回归序列建模、视频 Token 化和世界模型中的在线滚动预测。第5章讨论的因果视频 Token 化与 SSM 的因果递归形式有直接联系。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    node distance=1.2cm and 1.5cm,
+    box/.style={rectangle, rounded corners, draw=structurecolor!80, thick,
+                fill=structurecolor!10, minimum width=2.6cm, minimum height=1cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor, >=Stealth},
+    label/.style={font=\footnotesize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    % 左侧：连续形式
+    \node[box] (c1) {连续形式\\$x'(t) = \mathbf{A}x(t) + \mathbf{B}u(t)$};
+    \node[box, below=0.4cm of c1] (c2) {$y(t) = \mathbf{C}x(t) + \mathbf{D}u(t)$};
+    \node[label, left=0.2cm of c1, align=right] {适用：\\连续信号};
+
+    % 右上：递归形式
+    \node[box, right=2cm of c1] (r1) {递归形式\\$x_k = \bar{\mathbf{A}}x_{k-1} + \bar{\mathbf{B}}u_k$};
+    \node[box, below=0.4cm of r1] (r2) {$y_k = \bar{\mathbf{C}}x_k$};
+    \node[label, right=0.2cm of r1, align=left] {适用：\\推理};
+
+    % 右下：卷积形式（留足垂直间距，仅由离散递归形式在时不变下迭代展开得到）
+    \node[box, below=1.4cm of r2] (v1) {卷积形式（时不变）\\$y_k = (\bar{\mathbf{K}} * u)_k$};
+    \node[box, below=0.4cm of v1] (v2) {$\bar{\mathbf{K}} = (\bar{\mathbf{C}}\bar{\mathbf{B}}, \bar{\mathbf{C}}\bar{\mathbf{A}}\bar{\mathbf{B}}, \ldots)$};
+    \node[label, right=0.2cm of v1, align=left] {适用：\\训练（可并行）};
+
+    % 连线
+    \draw[arrow] (c1.east) -- node[above, label] {离散化} (r1.west);
+    \draw[arrow] (r2.south) -- node[right=2pt, label] {迭代展开（仅时不变）} (v1.north);
+  \end{tikzpicture}}
+  \caption{SSM 的三种形式及其关系。卷积形式仅在时不变参数下成立；Mamba 的选择机制使 SSM 变为时变，卷积形式失效，因此使用并行扫描而非 FFT。}
+  \label{fig:ssm-three-forms}
+\end{figure}
+
+\section{S4 与 HiPPO 初始化}
+
+线性状态空间层（LSSL）是深度状态空间模型的概念验证\cite{gu2021lssl}。S4（Structured State Space Sequence Model）把这一路线做成可计算、稳定的序列模型，并首次解决 Path-X\cite{gu2022s4}。S4 的核心创新在于对状态矩阵 $\mathbf{A}$ 的结构化参数化和初始化。
+
+S4 将状态矩阵 $\mathbf{A}$ 写成对角加低秩（DPLR）形式：
+\begin{equation}
+   \label{eq:s4-param}
+   \mathbf{A} = \Lambda - PQ^{*},
+\end{equation}
+其中 $\Lambda$ 为对角矩阵，$P$、$Q$ 为低秩因子，$Q^{*}$ 为共轭转置。HiPPO 给出的正规加低秩结构，低秩部分的秩是 1 或 2，并不只有秩一。这一结构使得矩阵求逆等操作可以高效计算\cite{gu2022s4}。
+
+更重要的是，S4 使用 HiPPO（High-order Polynomial Projection Operator）理论来初始化状态矩阵 $\mathbf{A}$\cite{gu2020hippo}。HiPPO 理论提供了一种数学上严谨的方法来放置连续时间动力学矩阵的特征值，使其能够将长输入序列中的信息压缩到状态中。具体来说，HiPPO 使用正交多项式（如 Legendre 多项式或 Laguerre 多项式）来近似输入函数，并将这些多项式的系数作为状态表示\cite{gu2020hippo}。
+
+\begin{definition}[HiPPO 初始化] \label{def:hippo}
+HiPPO 是一种状态矩阵初始化方法。其核心思想是：将输入函数 $u(t)$ 投影到一组正交多项式基上，并用多项式的系数作为状态 $x(t)$。对于 Legendre 多项式基{（在 $x'(t)=\mathbf{A}x(t)+\mathbf{B}u(t)$ 约定下）}，HiPPO 矩阵的元素为：
+\begin{equation}
+   \label{eq:hippo-matrix}
+   \mathbf{A}_{nk} = {-}\begin{cases}
+   (2n+1)^{1/2}(2k+1)^{1/2} & \text{若 } n > k, \\
+   n+1 & \text{若 } n = k, \\
+   0 & \text{若 } n < k.
+   \end{cases}
+\end{equation}
+下标 \(n,k\) 从 0 计到 \(N-1\)。这是 HiPPO-LegS：对角为 \(-(n+1)\)，严格下三角为 \(-\sqrt{(2n+1)(2k+1)}\)。若改从 1 编号，对角改为 \(-n\)。这一初始化使状态 $x(t)$ 能够最优地压缩历史信息，是 S4 处理超长序列（如 16k 长度）的关键。
+\end{definition}
+
+HiPPO 初始化是 S4 能够处理超长序列的关键{（式~\eqref{eq:hippo-matrix} 中的负号保证了在 $x'(t)=\mathbf{A}x(t)+\mathbf{B}u(t)$ 约定下对角特征值 $-(n+1)<0$ 位于左半平面、系统渐近稳定；HiPPO 原文因在微分方程中显式写出负号故对应矩阵元素取正值）}。实验表明，使用 HiPPO 初始化的 S4 在长序列建模任务上显著优于随机初始化或简单对角初始化的 SSM\cite{gu2022s4}。后续研究进一步探索了 HiPPO 矩阵的广义正交基投影方法\cite{gu2023hippo}。对角化状态空间模型 S4D 则把状态矩阵限制为对角形式，并讨论相应的参数化与初始化\cite{gu2022s4d}。
+
+\begin{note}
+SSM 的计算复杂度为 $O(n \log n)$（使用 FFT）或 $O(n)$（使用并行扫描），其中 $n$ 为序列长度。这与 Transformer 的 $O(n^2)$ 复杂度形成鲜明对比。SSM 的线性复杂度使其在处理长序列时具有显著优势，尤其适合需要长时记忆的世界模型应用\cite{gu2023mamba,comprehensive2026}。
+\end{note}
+
+\section{Mamba、Mamba-2 与 Mamba-3}
+
+\subsection{Mamba：选择机制与硬件感知算法}
+
+\subsubsection{时不变性的局限与选择机制}
+
+标准 SSM 的时不变性使其无法根据输入内容动态调整行为。例如，在语言建模中，同一个词在不同的上下文中可能具有不同的重要性。时不变 SSM 对所有词使用相同的转移矩阵 $\bar{\mathbf{A}}$，无法区分重要词和无关词。
+
+Mamba 的核心创新是引入选择机制（Selection Mechanism），使 SSM 的参数成为输入的函数\cite{gu2023mamba}。具体来说，Mamba 将离散化 SSM 中的参数 $\mathbf{B}$、$\mathbf{C}$ 和 $\Delta$ 转变为输入 $x$ 的函数：
+\begin{equation}
+   \label{eq:mamba-selection}
+   s_B(x) = \mathrm{Linear}_N(x), \quad s_C(x) = \mathrm{Linear}_N(x), \quad s_\Delta(x) = \mathrm{Broadcast}_D(\mathrm{Linear}_1(x)).
+\end{equation}
+其中 $\mathrm{Linear}_d$ 是对特征维数 $d$ 的参数化投影。此外，Mamba 采用非线性激活函数 $\tau_\Delta = \mathrm{softplus}$ 来调节参数 $\Delta$，\textbf{确保其始终为正}。$\Delta$ 的选择与 RNN 的门控机制相关联：较大的 $\Delta$ 意味着模型更关注当前输入，较小的 $\Delta$ 意味着模型更依赖历史状态\cite{gu2023mamba}。
+
+\begin{definition}[选择性 SSM] \label{def:selective-ssm}
+选择性 SSM 的状态更新方程为：
+\begin{equation}
+   \label{eq:selective-ssm}
+   \begin{aligned}
+   h_k &= \bar{\mathbf{A}}_k h_{k-1} + \bar{\mathbf{B}}_k x_k, \\
+   y_k &= \mathbf{C}_k h_k,
+   \end{aligned}
+\end{equation}
+其中 $\bar{\mathbf{A}}_k$、$\bar{\mathbf{B}}_k$、$\mathbf{C}_k$ 均为输入 $x_k$ 的函数。与标准 SSM 不同，选择性 SSM 的参数具有时间维度，在每个时间步都有不同的值，从时间不变转变为时间变化。
+\end{definition}
+
+选择机制使模型能够根据输入内容动态调整行为。需要写入记忆的词在该步取较大的 $\Delta$：$\bar A\approx 0$，历史被重置，该词写入状态。随后的停用词取较小的 $\Delta$：$\bar A\approx I$、$\bar B\approx 0$，停用词几乎不进入状态，已经写入的关键词得以保留。这种内容感知的选择能力是 Mamba 超越标准 SSM 的关键。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor!80, thick,
+                fill=structurecolor!10, minimum width=1.8cm, minimum height=0.9cm,
+                align=center, font=\footnotesize},
+    param/.style={rectangle, rounded corners, draw=orange!80!black, thick,
+                  fill=orange!10, minimum width=1.3cm, minimum height=0.7cm,
+                  align=center, font=\footnotesize},
+    fixedparam/.style={rectangle, rounded corners, draw=gray!70, thick,
+                       fill=gray!12, minimum width=1.2cm, minimum height=0.65cm,
+                       align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor, >=Stealth},
+    paramarrow/.style={->, thick, orange!80!black, >=Stealth},
+    recurarrow/.style={->, thick, structurecolor, >=Stealth, dashed},
+    label/.style={font=\footnotesize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    \node[box] (x) at (0,0) {$x_k$};
+
+    % 输入依赖参数纵向排布
+    \node[param] (delta) at (2.5, 1.35) {$\Delta_k$};
+    \node[param] (B) at (2.5, 0) {$\mathbf{B}_k$};
+    \node[param] (C) at (2.5, -2.0) {$\mathbf{C}_k$};
+    \node[label, above=0.12cm of delta] {输入依赖参数化};
+
+    \draw[paramarrow] (x.east) -- ++(0.35, 0) |- (delta.west);
+    \draw[paramarrow] (x.east) -- (B.west);
+    \draw[paramarrow] (x.east) -- ++(0.35, 0) |- (C.west);
+
+    % 离散化及其固定状态矩阵 A
+    \node[box, right=1.1cm of B] (discretize) {离散化};
+    \node[fixedparam, above=0.95cm of discretize] (A) {$\mathbf{A}$};
+    \draw[paramarrow] (delta.east) -| ([xshift=-0.35cm]discretize.north);
+    \draw[arrow, gray!70] (A.south) -- (discretize.north);
+    \draw[paramarrow] (B.east) -- (discretize.west);
+
+    % 状态更新与输出
+    \node[box, right=0.9cm of discretize] (ssm) {$h_k = \bar{\mathbf{A}}_k h_{k-1} + \bar{\mathbf{B}}_k x_k$};
+    \node[box, right=0.8cm of ssm] (out) {$y_k = \mathbf{C}_k h_k$};
+
+    \draw[arrow] (discretize.east) -- node[above, font=\scriptsize, text=black!70] {$\bar{\mathbf{A}}_k,\bar{\mathbf{B}}_k$} (ssm.west);
+    \draw[arrow] (ssm) -- (out);
+
+    % 输入 x_k 经上方直通状态更新框
+    \draw[arrow] (x.north) -- ++(0, 2.35) -| (ssm.north);
+
+    % 时间递归：h_k 反馈至状态更新框本身（位于 C_k 连线上方，互不交叉）
+    \draw[recurarrow] ([xshift=0.6cm]ssm.south) -- ++(0, -0.65) -| ([xshift=-0.6cm]ssm.south);
+    \node[label] at ([yshift=-0.95cm]ssm.south) {时间递归（$h_{k-1}$）};
+
+    % C_k 沿最底部连至输出，与递归环无交叉
+    \draw[paramarrow] (C.east) -| (out.south);
+  \end{tikzpicture}}
+  \caption{Mamba 的选择机制。输入 $x_k$ 动态生成 $\Delta_k$、$\mathbf{B}_k$ 和 $\mathbf{C}_k$，与固定状态矩阵 $\mathbf{A}$ 共同离散化得到 $(\bar{\mathbf{A}}_k,\bar{\mathbf{B}}_k)$ 并通过时间递归更新隐状态 $h_k$。}
+  \label{fig:mamba-selection}
+\end{figure}
+
+\subsubsection{硬件感知算法}
+
+选择机制使模型参数变成了输入的函数，且具有时间维度，因此模型不再具备卷积操作的平移不变性和线性时不变性。这意味着无法使用 FFT 等快速卷积算法来加速训练，这是选择机制带来的计算代价。
+
+为了实现选择性 SSM 在 GPU 上的高效计算，Mamba 提出了一种硬件感知算法（Hardware-aware Algorithm）\cite{gu2023mamba}，主要包括三方面内容：
+
+\begin{itemize}
+  \item \textbf{内核融合（Kernel Fusion）}：将离散化、选择性扫描和输出投影等操作融合到单个 CUDA 内核中，减少内存 I/O 操作；
+  \item \textbf{并行扫描（Parallel Scan）}：利用并行化算法（如 Blelloch 扫描）高效地计算选择性 SSM 的递归过程。虽然选择性 SSM 的参数随时间变化，但递归结构本身仍然支持并行扫描；
+  \item \textbf{重计算（Recomputation）}：在反向传播时重新计算中间状态，以减少内存需求。
+\end{itemize}
+
+具体实现中，将 SSM 参数从较慢的高带宽内存（HBM）加载到更快的静态随机存取存储器（SRAM）中进行计算，然后将最终输出写回 HBM。\textbf{通过这种方式，内存 I/O 约降至原来的 \(1/N\)}（\(N\) 为状态维度），使模型内存需求与优化的 Transformer 实现（如 FlashAttention）相同\cite{gu2023mamba}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    node distance=1.8cm and 3cm,
+    hbm/.style={rectangle, draw=structurecolor!80, thick, fill=structurecolor!10,
+                minimum width=3.6cm, minimum height=1.2cm, align=center, font=\footnotesize},
+    sram/.style={rectangle, draw=orange!80!black, thick, fill=orange!10,
+                 minimum width=3.8cm, minimum height=1.2cm, align=center, font=\footnotesize},
+    arrow/.style={->, thick, black!60, >=Stealth},
+    label/.style={font=\footnotesize, align=center, fill=white, inner sep=2pt}
+  ]
+    % 左侧内存
+    \node[hbm] (hbm) {HBM\\高带宽内存（慢、大）};
+    \node[hbm, below=1.9cm of hbm] (hbm_out) {HBM\\输出};
+
+    % 右侧片上计算
+    \node[sram, right=3.2cm of hbm] (sram) {SRAM\\静态随机存储（快、小）};
+
+    % 片上虚线框及步骤 2 标题（置于虚线框外上方，避免压线）
+    \draw[dashed, draw=orange!80!black, thick, rounded corners]
+      ([xshift=-0.35cm, yshift=0.35cm]sram.north west) rectangle ([xshift=0.35cm, yshift=-0.35cm]sram.south east);
+    \node[font=\footnotesize, text=orange!80!black, above=0.45cm of sram.north] {2. 片上融合计算（离散化 + 并行扫描）};
+
+    % 步骤 1 与步骤 3 连线
+    \draw[arrow] (hbm.east) -- node[above=2pt, label] {1. 加载参数至片上} (sram.west);
+    \draw[arrow] (sram.south) |- node[below=4pt, label, pos=0.72] {3. 写回最终输出\\{\scriptsize（反向传播时重计算中间状态）}} (hbm_out.east);
+  \end{tikzpicture}}
+  \caption{Mamba 的硬件感知算法。通过将参数加载到 SRAM 并在片上完成内核融合与并行扫描，最后仅将输出写回 HBM，内存 I/O 约降至原来的 \(1/N\)。}
+  \label{fig:mamba-hardware}
+\end{figure}
+
+\begin{note}
+Mamba 的硬件感知算法使其在 A100 GPU 上的推理吞吐量比类似规模的 Transformer 提高了 5 倍\cite{gu2023mamba}。在语言建模任务上，Mamba-3B 模型在预训练和后续评估中性能匹配了两倍参数量的 Transformer 模型。Mamba 的架构设计也极为简洁：每个 Mamba 块仅包含线性投影、1D 卷积和选择性 SSM，没有注意力块，也没有 MLP 块\cite{gu2023mamba}。
+\end{note}
+
+\subsection{Mamba-2 与状态空间对偶}
+
+2024 年，Dao 和 Gu 提出了 Mamba-2，通过状态空间对偶（State Space Duality, SSD）框架建立了 SSM 与注意力机制之间的理论联系\cite{dao2024mamba2}。SSD 框架的核心洞察是：SSM 和（线性）注意力可以通过结构化矩阵统一起来：SSM 的递归形式可以表示为一种特殊形式的注意力，而注意力也可以表示为一种特殊形式的 SSM。
+
+\begin{definition}[状态空间对偶] \label{def:ssd}
+状态空间对偶框架将 SSM 和注意力统一为结构化矩阵的不同参数化。具体来说，SSM 的卷积核可以表示为半可分矩阵（semiseparable matrix）。无因果掩码的 \(QK^\top\) 可以是低秩的。序列建模里的因果掩码 \(L\) 是 1-半可分矩阵；当 \(Q,K\) 的特征维数为 \(N\) 时，因果线性注意力矩阵 \(L\circ QK^\top\) 一般是 \(N\)-半可分矩阵，普通秩并不受 \(N\) 限制。标准 softmax 注意力一般并不是低秩的。SSD 框架表明，SSM 与线性注意力这两种矩阵结构在特定条件下等价，从而允许 SSM 使用注意力风格的算法进行计算，也允许线性注意力使用 SSM 风格的递归进行推理\cite{dao2024mamba2}。
+\end{definition}
+
+为了更直观地理解 SSD，可以把选择性 SSM 的递归写成矩阵形式。设输入序列为 $x_{1:T}$，递归 $h_k = \bar{\mathbf{A}}_k h_{k-1} + \bar{\mathbf{B}}_k x_k$ 可以展开为
+\begin{equation}
+   \label{eq:ssd-matrix}
+   y_k = \sum_{j=1}^{k} \mathbf{C}_k \left( \prod_{i=j+1}^{k} \bar{\mathbf{A}}_i \right) \bar{\mathbf{B}}_j x_j.
+\end{equation}
+右端是一个下三角矩阵与输入序列的乘积，矩阵元素为 $\mathbf{C}_k \left( \prod_{i=j+1}^{k} \bar{\mathbf{A}}_i \right) \bar{\mathbf{B}}_j${（约定 $j=k$ 时空乘积为单位阵 $\mathbf{I}$，一般矩阵情形按 $\bar{\mathbf{A}}_k \cdots \bar{\mathbf{A}}_{j+1}$ 顺序左乘；Mamba-2 的 SSD 将 $\bar{\mathbf{A}}_i = a_i \mathbf{I}$ 简化为标量倍单位阵，从而满足交换律）}。这个矩阵就是“半可分矩阵”：它的下三角部分可以由一组低秩块递归生成。线性注意力也有类似的下三角矩阵形式。SSD 指出，二者在特定参数化下是同一类矩阵，因此可以用同一套矩阵乘法内核来计算。这就是 Mamba-2 能够比 Mamba 快 2---8 倍的理论与工程基础\cite{dao2024mamba2}。
+
+Mamba-2 的核心层是 Mamba 选择性 SSM 的精炼版本，相比 Mamba 快 2---8 倍\cite{dao2024mamba2}。Mamba-2 的关键改进包括：
+
+\begin{itemize}
+  \item \textbf{更高效的并行算法}：利用 SSD 框架设计了新的并行算法，在保持线性复杂度的同时显著提升了计算效率；
+  \item \textbf{更大的状态维度}：Mamba-2 支持更大的状态维度（通常为 64---256），而 Mamba 通常使用 16；
+  \item \textbf{简化的参数化}：Mamba-2 通过 SSD 框架简化了选择性 SSM 的参数化，使模型更易于训练和扩展。
+\end{itemize}
+
+SSD 框架的理论意义在于：它揭示了 SSM 和 Transformer 并非对立的架构，而是同一数学结构的不同视角。这一洞察为设计混合架构（如 SSM-注意力混合模型）提供了理论基础。
+
+\subsection{Mamba-3：推理优先的状态空间模型}
+
+\subsubsection{核心动机}
+
+2026 年，Lahoti 等人提出了 Mamba-3，从推理优先的视角对 Mamba 架构进行了系统性重新设计\cite{lahoti2026mamba3}。Mamba-3 的核心动机源于一个关键观察：扩展推理时计算已成为 LLM 性能的重要驱动力，这使得推理效率成为与模型质量并列的模型设计核心关注点。虽然当前的 Transformer 模型提供了强大的质量，但其二次计算和线性内存需求使推理成本高昂。因此出现了一批计算量低于二次、推理内存近似恒定的模型。然而，许多近期线性模型为了算法效率而牺牲了模型质量和能力，在状态跟踪等任务上表现不佳。此外，它们在理论上的线性推理在实际中仍然硬件效率低下\cite{lahoti2026mamba3}。
+
+\subsubsection{三项核心方法改进}
+
+Mamba-3 从线性模型的状态空间视角出发，引入了三项核心方法改进\cite{lahoti2026mamba3}：
+
+\textbf{更富表达力的递归（Expressive Recurrence）}。Mamba-3 从 SSM 离散化出发，推导出一种更富表达力的递归形式。与 Mamba-2 的简化递归不同，Mamba-3 的递归保留了更多来自 SSM 理论的表达能力，使模型能够更好地捕捉复杂的时间依赖关系。
+
+\textbf{复数值状态更新（Complex-Valued State Update）}。Mamba-3 引入了一种复数值状态更新规则，使模型能够进行更丰富的状态跟踪。在经典的状态空间理论中，复数特征值对于捕捉振荡和旋转动力学至关重要。Mamba-3 通过复数值状态更新，使线性模型能够更好地处理需要状态跟踪的任务\cite{lahoti2026mamba3}。
+
+\textbf{多输入多输出（MIMO）公式}。Mamba-3 提出了多输入多输出（MIMO）公式，在不增加解码延迟的情况下提升了模型性能。每个通道上的 SISO 递归以标量为输入、标量为输出。该通道的隐状态是长度为 \(N\) 的向量，\(N\) 称为状态规模。MIMO 把 SISO 的 \(B_t,C_t\) 从 \(\mathbb{R}^N\) 扩成秩 \(R\)，在不增大状态规模 \(N\) 的情况下增加表达力和解码时的计算量\cite{lahoti2026mamba3}。
+
+\subsubsection{性能表现}
+
+Mamba-3 在检索、状态跟踪和下游语言建模任务上取得了显著进展\cite{lahoti2026mamba3}。论文报告，在 1.5B 规模、用 100B 个 FineWeb-Edu token 训练后，SISO 模型的平均下游准确率比 Gated DeltaNet 高 0.6 个百分点；MIMO 变体比 SISO 再高 1.2 个百分点。状态规模为 64 的 MIMO 模型，困惑度与状态规模为 128 的 Mamba-2 相当。
+
+\begin{table}[htbp]
+  \caption{SSM、Mamba、Mamba-2 与 Mamba-3 对比}
+  \label{tab:ssm-mamba-mamba2}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.16\textwidth}p{0.16\textwidth}p{0.16\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{对比维度} & \textbf{标准 SSM (S4)} & \textbf{Mamba} & \textbf{Mamba-2} & \textbf{Mamba-3} \\
+  \midrule
+  参数时变性 & 时不变 & 时变（输入依赖） & 时变（输入依赖） & 时变（输入依赖） \\
+  核心机制 & 卷积 + 递归 & 选择性扫描 & SSD 统一框架 & 推理优先递归 \\
+  状态维度 & 较小 & 16 & 64--256 & \textbf{MIMO 变体取 64，困惑度与 Mamba-2 的 128 相当} \\
+  训练并行方式 & FFT 卷积 & 并行扫描 & 矩阵化 SSD & 并行扫描 + SSD \\
+  相对 Mamba-2 的关键变化 & --- & --- & 更快、更大状态 & 复数状态、MIMO、推理优先 \\
+  代表规模 & 最高约 250M & 130M--2.8B & 130M--2.7B & 1.5B 级别 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+Mamba-3 的设计哲学体现了从“训练效率优先”到“推理效率优先”的范式转变。Mamba 和 Mamba-2 主要关注训练时的并行化和计算效率，而 Mamba-3 将推理效率作为首要设计目标。这一转变反映了 LLM 部署场景中推理成本日益重要的现实。Mamba-3 的复数值状态更新和 MIMO 公式为 SSM 架构开辟了新的设计空间，可能对世界模型中的长序列建模产生重要影响\cite{lahoti2026mamba3}。
+\end{remark}
+
+\section{RWKV 架构：时间混合、通道混合与 WKV}
+
+\subsection{整体架构与定位}
+
+RWKV（Receptance Weighted Key Value）把 RNN 与线性注意力合在同一架构里\cite{peng2023rwkv}。它的时间混合模块在推理时递归、在训练时并行，这一点与 SSM 的“训练并行、推理递归”一致；参数化和训练方式则与 S4/Mamba 不同。下文把它放在 SSM 谱系里作为对照。
+
+RWKV 的设计目标是结合 RNN 和 Transformer 的优点：既保留推理阶段的高效性（每步常数时间、恒定内存），又实现训练阶段的并行化（类似 Transformer）。RWKV 模型的核心模块有两个：时间混合模块（Time Mixing）和通道混合模块（Channel Mixing）\cite{peng2023rwkv}。时间混合模块主要处理序列中不同时间步之间的关系，通道混合模块则关注同一时间步内不同特征通道之间的交互。RWKV 的残差块结构如下：
+
+\begin{equation}
+   \label{eq:rwkv-block}
+   \begin{aligned}
+   x_t &\leftarrow x_t + \mathrm{time\_mixing}(\mathrm{LN}_1(x_t)), \\
+   x_t &\leftarrow x_t + \mathrm{channel\_mixing}(\mathrm{LN}_2(x_t)),
+   \end{aligned}
+\end{equation}
+
+其中 $\mathrm{LN}_1$ 和 $\mathrm{LN}_2$ 为层归一化\cite{peng2023rwkv}。
+
+\subsection{时间混合模块与 WKV 机制}
+
+时间混合模块基于四个基本元素：接收向量 $R$、键向量 $K$、值向量 $V$ 和权重 $W$。权重 \(W\) 按时间距离衰减历史信息。键向量 \(K\) 与这一衰减一起决定各历史位置的权重，值向量 \(V\) 携带被聚合的内容。接收向量 \(R\) 在聚合之后对输出做门控。
+
+时间混合模块首先将当前步长和前一步长的输入进行线性组合（Token Shift 操作）：
+
+\begin{equation}
+   \label{eq:rwkv-token-shift}
+   r_t = W_r \cdot (\mu_r \odot x_t + (1 - \mu_r) \odot x_{t-1}),
+\end{equation}
+\begin{equation}
+   \label{eq:rwkv-k}
+   k_t = W_k \cdot (\mu_k \odot x_t + (1 - \mu_k) \odot x_{t-1}),
+\end{equation}
+\begin{equation}
+   \label{eq:rwkv-v}
+   v_t = W_v \cdot (\mu_v \odot x_t + (1 - \mu_v) \odot x_{t-1}),
+\end{equation}
+
+其中 $\mu_r$、$\mu_k$、$\mu_v$ 为时间混合因子。Token Shift 操作通过对当前时间步和前一时间步的输入进行线性插值，确保模型对序列中时间变化的敏感性\cite{peng2023rwkv}。
+
+时间混合模块的核心是 WKV 机制，WKV 可以写成历史值的加权平均，分子、分母分别由带衰减的递归状态给出：
+
+\begin{equation}
+   \label{eq:rwkv-wkv}
+   wkv_t = \frac{\sum_{i=1}^{t-1} e^{-(t-1-i)w + k_i} \odot v_i + e^{u + k_t} \odot v_t}{\sum_{i=1}^{t-1} e^{-(t-1-i)w + k_i} + e^{u + k_t}},
+\end{equation}
+
+其中 $w$ 是一个非负的权重衰减向量，$u$ 是一个单独关注当前 Token 的偏置向量（\(w\) 和 \(u\) 均为逐通道向量）。通过权重 $w$，模型能够捕捉时间序列中不同时间步长之间的依赖关系，实现每个通道权重随时间向后逐步衰减的效果\cite{peng2023rwkv}。
+
+最终输出为：
+
+\begin{equation}
+   \label{eq:rwkv-output}
+   o_t = W_o \cdot (\sigma(r_t) \odot wkv_t),
+\end{equation}
+
+其中 $\sigma$ 为 Sigmoid 激活函数，$\odot$ 为逐元素乘法。
+
+\begin{remark}
+WKV 机制与 Transformer 的自注意力不同。WKV 的权重由历史键和位置衰减决定：较远的位置按 \(w\) 指数衰减，当前步另加偏置 \(u\)。聚合得到的 \(wkv_t\) 再经 \(\sigma(r_t)\) 门控后输出。在递归实现上，由于式~\eqref{eq:rwkv-wkv} 含当前步偏置项 $e^{u+k_t}$，WKV 并非直接对 $wkv_{t-1}$ 做单状态递归，而是分别维护分子与分母两组耦合线性递归状态 $a_t = e^{-w} \odot a_{t-1} + e^{k_t} \odot v_t$、$b_t = e^{-w} \odot b_{t-1} + e^{k_t}$（配合最大指数偏移量保证数值稳定），再输出 $wkv_t = (a_{t-1} + e^{u+k_t}\odot v_t)/(b_{t-1} + e^{u+k_t})$，每一路递归均与对角 SSM 结构一致，区别在于 RWKV 的衰减系数是标量/向量而非矩阵，因此计算更轻量。这一设计将计算复杂度从 $O(T^2)$ 降低到 $O(T)$\cite{peng2023rwkv}。
+\end{remark}
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                fill=structurecolor!8, minimum width=1.6cm, minimum height=0.8cm,
+                align=center, font=\footnotesize},
+    op/.style={circle, draw=third!80!black, thick, fill=third!12,
+               minimum size=0.8cm, inner sep=0pt, font=\footnotesize},
+    core/.style={rectangle, rounded corners=4pt, draw=structurecolor, thick,
+                 fill=structurecolor!15, minimum width=2.4cm, minimum height=1.0cm,
+                 align=center, font=\footnotesize},
+    arr/.style={->, thick, black!60, >=Stealth, rounded corners=4pt},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    % 左侧输入
+    \node[box] (xt) at (-4.8, 1.8) {\(x_t\)};
+    \node[box] (xt_1) at (-4.8, -1.8) {\(x_{t-1}\)};
+    \node[box, minimum width=2.0cm] (ts) at (-2.1, 0) {Token Shift\\{\scriptsize $(\mu_r,\mu_k,\mu_v)$}};
+
+    % 中间投影
+    \node[box] (r) at (0.8, 1.8) {\(r_t\)};
+    \node[box] (k) at (0.8, 0) {\(k_t\)};
+    \node[box] (v) at (0.8, -1.8) {\(v_t\)};
+
+    % 核心 WKV 与 Sigmoid
+    \node[core] (wkv) at (4.2, 0) {WKV\\{\scriptsize 衰减 $w$，偏置 $u$}};
+    \node[op] (sigma) at (4.2, 1.8) {\(\sigma\)};
+    
+    % 融合、输出投影 W_o 与输出
+    \node[op] (mult) at (6.9, 0.9) {\(\odot\)};
+    \node[box, minimum width=1.4cm] (wo) at (9.0, 0.9) {\(W_o\)};
+    \node[box, minimum width=1.4cm] (ot) at (11.1, 0.9) {\(o_t\)};
+
+    % 连线设计
+    \draw[arr] (xt.east) -| (ts.north);
+    \draw[arr] (xt_1.east) -| (ts.south);
+    
+    \draw[arr] (ts.east) -- (-0.6, 0) |- (r.west);
+    \draw[arr] (ts.east) -- (k.west);
+    \draw[arr] (ts.east) -- (-0.6, 0) |- (v.west);
+    
+    \draw[arr] (r.east) -- (sigma.west);
+    \draw[arr] (k.east) -- (wkv.west);
+    \draw[arr] (v.east) -| (wkv.south);
+    
+    \draw[arr] (sigma.east) -- (5.8, 1.8) |- (mult.west);
+    \draw[arr] (wkv.east) -- (5.8, 0) |- (mult.west);
+    \draw[arr] (mult.east) -- (wo.west);
+    \draw[arr] (wo.east) -- (ot.west);
+  \end{tikzpicture}}
+  \caption{RWKV 时间混合模块。Token Shift 按各自插值因子 $(\mu_r,\mu_k,\mu_v)$ 将当前步与上一步输入混合后分别投影为 $r_t,k_t,v_t$；WKV 机制结合权重衰减 $w$ 与当前步偏置 $u$ 聚合历史信息；经 $\sigma(r_t)$ 门控及输出投影 $W_o$ 得到最终输出 $o_t$。}
+  \label{fig:rwkv-time-mixing}
+\end{figure}
+
+\subsection{通道混合模块}
+
+通道混合模块与时间混合模块类似，但侧重于同一时间步内不同特征通道之间的交互。在通道混合模块中，$R'$ 和 $K'$ 由输入的线性投影得到；$V$ 属于时间混合，不进入通道混合。RWKV-4 的通道混合输出为 \(o'_t=\sigma(r'_t)\odot(W'_v\cdot\max(k'_t,0)^2)\)，以实现不同通道之间的信息交互和融合\cite{peng2023rwkv}。
+
+RWKV 还采用了时间依赖的 Softmax 操作以提高数值稳定性和梯度传播效率，以及层归一化来稳定梯度。为了进一步提升性能，RWKV 还采用了自定义 CUDA 内核、小值初始化嵌入以及自定义初始化等优化措施\cite{peng2023rwkv}。
+
+\subsection{RWKV 架构的版本演进}
+
+RWKV 架构从正式发布至今，主要经历了四个代际的演进：RWKV-4（Dove）、RWKV-5（Eagle）、RWKV-6（Finch）和 RWKV-7（Goose）\cite{peng2023rwkv,peng2024eagle,peng2025rwkv7}。其核心演进逻辑围绕\textbf{记忆状态容量的扩展}与\textbf{遗忘更新机制的动态化}展开。
+
+\subsubsection{RWKV-4：正式启航与 WKV 机制}
+RWKV-4（Dove）是首个公开发布的正式版本，其论文于 2023 年被 Findings of EMNLP 2023 收录\cite{peng2023rwkv}。该版本确立了 RWKV 的基础残差块结构，即交替堆叠的\textbf{时间混合模块}与\textbf{通道混合模块}。在时间混合模块中，RWKV-4 引入了\textbf{WKV 机制}。WKV 用键和位置衰减给历史值加权，再用接收向量门控输出。不过，RWKV-4 的内部记忆依赖于\textbf{向量值状态}，且遗忘策略是\textbf{静态衰减}的。
+
+\subsubsection{RWKV-5：矩阵值状态与多头化}
+RWKV-5（Eagle）针对 RWKV-4 记忆容量不足的问题，进行了架构层面的重要升级\cite{peng2024eagle}。其最核心的改进是引入了\textbf{多头矩阵值状态}，将记忆维度从 \(O(d)\) 提升至 \(O(d^2)\)，容量大幅增加。Token Shift 仍是按通道学习的线性插值。
+
+\subsubsection{RWKV-6：动态递归与数据依赖}
+RWKV-6（Finch）在 RWKV-5 的基础上，进一步提升了模型对信息的选择性保留与丢弃能力\cite{peng2024eagle}。其核心改进包括：将 Token Shift 改为\textbf{数据依赖}的；将记忆的衰减向量改为动态生成，允许模型根据当前内容，对不同特征通道的遗忘速度进行独立调节；并引入低秩自适应。
+
+\subsubsection{RWKV-7：广义 Delta 规则与动态状态演化}
+RWKV-7（Goose）是 RWKV 的最新正式版本，其论文于 2025 年 3 月发布\cite{peng2025rwkv7}。该版本引入了\textbf{动态状态演化}，在理论上大幅提升了模型处理复杂逻辑和状态跟踪的能力。
+
+\begin{definition}[电路复杂性类 \texorpdfstring{\(\mathbf{TC}^0\)}{TC0} 与 \texorpdfstring{\(\mathbf{NC}^1\)}{NC1}]
+计算复杂性理论通过布尔电路模型来衡量序列模型的表达力。对于长度为 \(n\) 的输入，电路由逻辑门构成，其计算能力由深度 \(D\) 和规模 \(S\) 刻画。\(\mathbf{TC}^0\) 类允许常数深度、多项式规模及无界扇入的多数门；\(\mathbf{NC}^1\) 类允许 \(O(\log n)\) 深度及有界扇入。已知 \(\mathbf{TC}^0\subseteq\mathbf{NC}^1\)。这两个电路类是否相等，目前仍是开放问题。正则语言是有限自动机能够识别的语言。
+\end{definition}
+
+\begin{theorem}[序列模型的表达力边界]
+标准 Transformer 以及早期的 S4、Mamba 等 SSM 模型，其单层表达力被严格限制在 \(\mathbf{TC}^0\) 类内。论文证明，RWKV-7 的单层可以跟踪五个元素之间的交换；对任意正则语言，存在一个 4 层 RWKV-7 模型能够识别它。在 \(\mathbf{TC}^0\neq\mathbf{NC}^1\) 这一标准复杂性猜想下，这些能力超出了 \(\mathbf{TC}^0\)\cite{peng2025rwkv7}。
+\end{theorem}
+
+RWKV-7 实现这一突破的核心是\textbf{广义 Delta 规则}。它允许模型先检查旧记忆，决定需要“减去”多少旧信息，再“补充”多少新信息。RWKV-7 将“删除旧信息”和“写入新信息”的通道分离开来，并将门控扩展为向量值，实现了极精细的“大改”或“小修”。此外，RWKV-7 还引入了\textbf{值残差学习}以防止细节丢失。这些改进使 RWKV-7 的内部状态变成了一个动态、可编辑、可精准修正的“智能黑板”\cite{peng2025rwkv7}。
+
+\begin{table}[htbp]
+  \caption{RWKV 系列架构演进}
+  \label{tab:rwkv-evolution}
+  \centering
+  \small
+  \begin{tabular}{p{0.12\textwidth}p{0.18\textwidth}p{0.20\textwidth}p{0.24\textwidth}}
+  \toprule
+  \textbf{版本} & \textbf{核心改进} & \textbf{状态表示} & \textbf{动态性} \\
+  \midrule
+  RWKV-4 (Dove) & 时间混合 + 通道混合 & 向量值状态 & 静态衰减 \\
+  RWKV-5 (Eagle) & 多头矩阵值状态 & 矩阵状态 & 学习式插值 \\
+  RWKV-6 (Finch) & 数据依赖 Token Shift & 矩阵状态 & 动态衰减 \\
+  RWKV-7 (Goose) & 广义 Delta 规则 & 动态可编辑状态 & 向量值门控与学习率 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+值得注意的是，RWKV 团队正在研发下一代架构\textbf{RWKV-8（Heron）}，目前尚未作为正式版本发布，并公布了其核心技术\textbf{DeepEmbed}\cite{rwkv2025deepembed}。DeepEmbed 在每个 FFN 里为每个 token 保存一个可学习向量，放在内存或固态硬盘中，用来做按通道缩放。这表明 RWKV 架构的演化仍在朝着更高效、更适应边缘计算的方向持续前进。
+\end{remark}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    axis/.style={->, thick, black!70, >=Stealth},
+    transformer/.style={thick, structurecolor},
+    ssm/.style={thick, orange!80!black}
+  ]
+    \draw[axis] (0,0) -- (8.1,0) node[right, font=\footnotesize] {序列长度 \(n\)};
+    \draw[axis] (0,0) -- (0,6.15) node[above, font=\footnotesize] {计算量};
+    \foreach \x/\t in {1.6/短, 4.0/中, 6.4/长} {
+      \draw[black!70] (\x,0.08) -- (\x,-0.08);
+      \node[font=\scriptsize, below] at (\x,-0.08) {\t};
+    }
+    \foreach \y/\t in {1.5/低, 3.2/中, 4.9/高} {
+      \draw[black!70] (0.08,\y) -- (-0.08,\y);
+      \node[font=\scriptsize, left] at (-0.08,\y) {\t};
+    }
+    \draw[transformer, domain=0.25:7.15, samples=60] plot (\x, {0.105*\x*\x});
+    \draw[ssm, domain=0.25:7.15, samples=60] plot (\x, {0.42*\x + 0.35});
+    \node[font=\footnotesize, text=structurecolor, anchor=west] at (5.15, 5.55) {Transformer \(O(n^2)\)};
+    \node[font=\footnotesize, text=orange!80!black, anchor=west] at (5.35, 2.55) {SSM/Mamba/RWKV \(O(n)\)};
+    \node[font=\scriptsize, text=black!60] at (3.6, -0.72) {曲线为示意，只表示增长趋势};
+  \end{tikzpicture}}
+  \caption{Transformer 与 SSM/Mamba/RWKV 的计算复杂度示意。两条曲线画在同一序列长度范围内。横轴和纵轴只标短、中、长与低、中、高。Transformer 的计算量随序列长度按 \(O(n^2)\) 增长，SSM/Mamba/RWKV 按 \(O(n)\) 增长。}
+  \label{fig:complexity-comparison}
+\end{figure}
+
+
+\section{SSM 作为世界模型：训练目标、动作条件化、代表架构与评测}
+
+本节是本章的核心。前面四节介绍了 SSM 的架构基础，本节回答一个关键问题：\textbf{SSM 如何作为世界模型工作？} 我们将从训练目标、动作条件化、代表架构和评测四个层面展开。
+
+\subsection{SSM 在世界模型中的角色与训练目标}
+
+\subsubsection{SSM 替代的是什么}
+
+在世界模型中，SSM 主要替代两类组件：
+
+\begin{itemize}
+  \item \textbf{替代 RSSM 的确定性循环路径}：第4章的 RSSM 用 GRU 维护确定性状态 $h_t$，用随机潜变量 $z_t$ 表示不确定性。SSM 可以替换 GRU，作为确定性路径的序列骨干，提供更长程的记忆和更好的并行训练能力；
+  \item \textbf{替代全局注意力的长程时序记忆层}：第5章的视频生成世界模型（自回归与扩散）中，使用全局注意力的模型计算复杂度为 $O(n^2)$。SSM 可以作为长程记忆层，在保持线性复杂度的同时捕捉长时依赖。
+\end{itemize}
+
+\begin{table}[htbp]
+  \caption{SSM、GRU/RSSM 与 Transformer 在世界模型中的对照}
+  \label{tab:ssm-vs-gru-transformer}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.22\textwidth}p{0.24\textwidth}p{0.22\textwidth}}
+  \toprule
+  \textbf{维度} & \textbf{GRU / RSSM} & \textbf{选择性 SSM / Mamba} & \textbf{Transformer} \\
+  \midrule
+  训练并行性 & 低（时间递归） & 高（并行扫描） & 高（矩阵乘法） \\
+  推理复杂度 & $O(1)$ 每步 & $O(1)$ 每步 & $O(n)$ 或 KV cache \\
+  长程记忆 & 受门控容量限制 & 状态容量可调 & 注意力全局 \\
+  精确检索 & 弱 & 中（状态压缩） & 强（逐 Token 注意力） \\
+  动作条件化 & 直接拼接 & 需设计条件注入 & 直接拼接 / 交叉注意力 \\
+  世界模型中的角色 & 确定性路径 & 长程时序骨干 & 全局记忆 / 生成骨干 \\
+  主要风险 & 梯度消失、难并行 & 硬件依赖、状态容量 & 二次复杂度 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsubsection{SSM 世界模型的训练目标}
+
+SSM 世界模型的训练目标取决于其替代的组件和预测空间。常见目标包括：
+
+\textbf{下一 Token 预测}。在离散 Token 化的视频或状态序列上，使用交叉熵损失训练 SSM：
+\begin{equation}
+   \label{eq:ssm-ar-loss}
+   \mathcal{L}_{\text{AR}}(\theta) = -\sum_{t=1}^{T} \log p_{\theta}(x_t \mid x_{<t}),
+\end{equation}
+其中 $x_t$ 为第 $t$ 个离散 Token。SSM 的因果递归天然满足自回归建模的因果性要求。
+
+\textbf{时序 ELBO}。在潜在状态世界模型中，SSM 可以作为 RSSM 确定性路径的替代，训练目标仍为时序 ELBO：
+\begin{equation}
+   \label{eq:ssm-elbo}
+   \mathcal{L}(\theta, \phi) = \sum_{t=1}^{T} \mathbb{E}_{q_\phi(z_{1:t})}\left[
+     \log p_{\theta}(o_t \mid {h_t,\,} z_t)
+     - \mathrm{KL}\left( q_{\phi}(z_t \mid h_t, o_t) \parallel p_{\theta}(z_t \mid h_t) \right)
+   \right],
+\end{equation}
+其中 $h_t$ 由 SSM 递归更新，$z_t$ 为随机潜变量。与 RSSM 的区别在于 $h_t$ 的更新方式从 GRU 变为选择性 SSM。
+
+\textbf{表征预测}。在 JEPA 式世界模型中，SSM 可以作为预测器的序列骨干，训练目标为表征空间中的预测误差：
+\begin{equation}
+   \label{eq:ssm-jepa-loss}
+   \mathcal{L} = \sum_{t} \left\| C_t h_t - s_{t+1} \right\|^2,
+   \quad h_t=\bar{\mathbf{A}}_t h_{t-1}+\bar{\mathbf{B}}_t u_t.
+\end{equation}
+SSM 预测器先用当前输入 \(u_t\) 更新递归状态 \(h_t\)，再用 \(C_t h_t\) 给出下一步表征。\(u_t\) 由当前状态 \(s_t\) 和动作 \(a_t\) 构成。
+
+\textbf{动作条件预测}。在动作条件世界模型中，SSM 的输入不仅包括观测 Token，还包括动作 Token：
+\begin{equation}
+   \label{eq:ssm-action-loss}
+   \mathcal{L}_{\text{AC}}(\theta) = -\sum_{t=1}^{T} \log p_{\theta}(x_{t+1} \mid x_{\leq t}, a_{\leq t}),
+\end{equation}
+其中 $a_t$ 为动作。
+
+\subsection{动作条件化：SSM 世界模型的关键设计}
+
+交互式世界模型和具身世界模型要求模型对动作做出正确响应。SSM 的动作条件化有三种主要方式：
+
+\textbf{输入拼接}。将动作向量与观测 Token 拼接后作为 SSM 的输入：
+\begin{equation}
+   \label{eq:ssm-action-concat}
+   u_t = \mathrm{Concat}(\mathrm{Embed}(o_t), \mathrm{MLP}(a_t)).
+\end{equation}
+这是最直接的方式，适用于动作维度较低、动作空间结构简单的场景。部分驾驶世界模型把动作作为显式条件；GAIA-2 的具体注入方式见第11章。
+
+\textbf{参数调制}。将动作作为选择性 SSM 参数的调制信号。例如，让 $\Delta_t$、$\mathbf{B}_t$、$\mathbf{C}_t$ 同时依赖观测和动作：
+\begin{equation}
+   \label{eq:ssm-action-modulation}
+   \Delta_t = \mathrm{softplus}\left( \mathrm{Linear}([o_t, a_t]) \right), \quad
+   \mathbf{B}_t = \mathrm{Linear}([o_t, a_t]), \quad
+   \mathbf{C}_t = \mathrm{Linear}([o_t, a_t]).
+\end{equation}
+这一方式使动作能够动态调节 SSM 的记忆保留和输出，比简单拼接更灵活。Mamba 的选择机制为这种调制提供了天然接口\cite{gu2023mamba}。
+
+\textbf{条件递归}。将动作作为递归的额外输入，但不改变 SSM 的转移矩阵：
+\begin{equation}
+   \label{eq:ssm-action-conditional-recurrence}
+   h_t = \bar{\mathbf{A}}_t h_{t-1} + \bar{\mathbf{B}}_t x_t + \mathbf{E} a_t,
+\end{equation}
+其中 $\mathbf{E}$ 为动作嵌入矩阵。这一方式将动作视为外部驱动，与 SSM 自身的状态演化解耦，适合动作空间结构化较强的场景。
+
+\begin{table}[htbp]
+  \caption{SSM 世界模型的动作条件化方式对比}
+  \label{tab:ssm-action-conditioning}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.22\textwidth}p{0.22\textwidth}p{0.20\textwidth}}
+  \toprule
+  \textbf{方式} & \textbf{动作注入位置} & \textbf{优点} & \textbf{局限} \\
+  \midrule
+  输入拼接 & SSM 输入 & 实现简单、通用 & 动作影响间接 \\
+  参数调制 & $\Delta_t, \mathbf{B}_t, \mathbf{C}_t$ & 动作影响直接、灵活 & 参数量增加 \\
+  条件递归 & 递归方程 & 动作与状态解耦 & 需设计动作嵌入 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+动作条件化是 SSM 世界模型区别于纯序列建模的核心。标准 SSM（如语言模型）只需建模 $p(x_t \mid x_{<t})$，而世界模型需要建模 $p(s_{t+1} \mid s_{\leq t}, a_{\leq t})$。这一区别要求 SSM 不仅要记住历史，还要理解动作的因果后果。第7.5.3节的 SSM-JEPA 和 MWM 分别从表征预测和 MBRL 两个角度探索了这一方向。
+\end{remark}
+
+\subsection{代表架构：长上下文视频、MBRL 与 SSM-JEPA}
+
+\subsubsection{长上下文视频世界模型}
+
+视频扩散模型在动作条件自回归帧预测方面展现出作为世界模型的潜力。然而，长时交互模拟面临一个根本性挑战：随着预测帧数的增加，时间记忆的维持变得困难。传统 Transformer-based 视频生成模型由于 $O(n^2)$ 的注意力复杂度，难以在保持计算效率的同时维持长时记忆。
+
+2025 年 ICCV 发表的 Long-Context State-Space Video World Models 提出了一种利用 SSM 扩展时间记忆的架构\cite{po2025longcontext}。该方法的核心是块级 SSM 扫描方案（block-wise SSM scanning scheme），该方案平衡了空间一致性和密集局部注意力，在不增加计算成本的情况下实现了优越的长期记忆\cite{po2025longcontext}。
+
+具体来说，该方法将 SSM 集成到视频扩散模型中，用 SSM 替代部分注意力层来捕获长程时间依赖。与之前将 SSM 改造用于非因果视觉任务的工作不同，该方法\textbf{采用因果序列建模的方式}，确保 SSM 的时间递归与视频生成的因果特性一致\cite{po2025longcontext}。块级 SSM 扫描方案的核心设计是：在块内使用密集局部注意力保证帧间连贯性，在块间使用 SSM 递归传递长期记忆。这种设计策略性地在空间一致性和扩展时间记忆之间进行权衡\cite{po2025longcontext}。
+
+实验表明，该架构在 Memory Maze 和 Minecraft 数据集上超越了基线方法，在保持线性训练复杂度和常数推理开销的同时，实现了持久的长时空间记忆，并维持了适合交互应用的实用推理速度\cite{po2025longcontext}。
+
+\subsubsection{基于 Mamba 的 MBRL 世界模型}
+
+Mamba 在基于模型的强化学习（MBRL）中的应用是一个活跃的研究方向。MBRL 的成功依赖于训练一个鲁棒的世界模型，该模型不仅能够捕捉环境动态，还能从少量真实交互中生成丰富的想象轨迹。
+
+\textbf{MWM（Mamba World Model for RL）} 将 Mamba 作为世界模型的核心架构，并引入了一个熵项来增强样本效率\cite{mwm2025}。MWM 在 Minigrid Memory 任务上超越了基于 GRU 和 Transformer 的最先进方法，展示了其准确捕捉长期依赖的能力。此外，MWM 的 19.7M 参数模型在 Atari 100k 基准上达到了与最先进方法相当的性能，同时训练时间更短\cite{mwm2025}。
+
+\textbf{DRAMA（Mamba-Enabled Model-Based Reinforcement Learning）} 进一步将 Mamba-2 作为核心架构，实现了 $O(n)$ 的内存和计算复杂度，同时有效捕捉长期依赖并支持更长序列的高效训练\cite{drama2025}。DRAMA 在 Atari100k 上评测，世界模型约有 700 万可训练参数，并报告了样本效率和参数效率的优势。
+
+\begin{table}[htbp]
+  \caption{基于 SSM/Mamba 的世界模型代表工作}
+  \label{tab:ssm-world-models}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.18\textwidth}p{0.22\textwidth}p{0.20\textwidth}}
+  \toprule
+  \textbf{工作} & \textbf{核心架构} & \textbf{应用场景} & \textbf{关键结果} \\
+  \midrule
+  Long-Context SSM Video WM & 块级 SSM 扫描 & 长上下文视频生成 & Memory Maze / Minecraft 超越基线 \\
+  MWM & Mamba + 熵项 & MBRL & Minigrid Memory 超越 GRU/Transformer \\
+  DRAMA & Mamba-2 & MBRL & $O(n)$ 复杂度、样本效率提升 \\
+  SSM-JEPA & Mamba-3 + JEPA & 潜在世界建模 & 开源实现报告的锁相预测 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsubsection{SSM 与 JEPA 的结合}
+
+SSM 与 JEPA 范式的结合是一个新兴的研究方向。SSM Latent World Model — Mamba-3 $\times$ JEPA 将 Mamba-3 状态空间模型与联合嵌入预测架构（JEPA）集成，用于潜在世界建模\cite{ssm-jepa-2026}。该系统采用多尺度 SSM 堆叠，实现了周期动力学的锁相长时预测。实验表明，多尺度 SSM 与 JEPA 的结合能够实现“锁相”的长时预测，而单独使用任一组件都无法达到这一效果\cite{ssm-jepa-2026}。这一结果揭示了 SSM 和 JEPA 在长时预测任务上的互补性：SSM 擅长捕捉长程时间依赖，JEPA 擅长学习抽象表征，二者的结合能够同时利用两者的优势。
+
+\begin{note}
+SSM-JEPA 的“锁相”结果来自开源软件实现，尚待同行评议的正式论文确认。读者在引用这一结果时应注明其来源性质。在周期性动力学（如钟摆、旋转物体）中，长时预测的关键是保持相位一致。纯 JEPA 预测器在长时滚动中容易丢失相位信息，纯 SSM 在抽象表征空间中缺少语义结构。多尺度 SSM 提供了不同时间尺度的状态记忆，JEPA 提供了抽象表征空间，二者结合使模型能够在长时预测中保持相位锁定的同时保留语义信息\cite{ssm-jepa-2026}。
+\end{note}
+
+\subsection{SSM 世界模型的评测与多步滚动}
+
+SSM 世界模型的评测协议与第4章、第5章的世界模型类似，但需要特别关注长序列和长时滚动能力。代表性评测包括：
+
+\begin{itemize}
+  \item \textbf{Memory Maze}：评估长时空间记忆能力，要求模型记住已探索区域并在返回时保持一致；
+  \item \textbf{Minecraft}：评估开放世界中的长时程规划与记忆；
+  \item \textbf{Minigrid Memory}：评估部分可观测环境中的记忆与决策；
+  \item \textbf{Atari 100k}：评估在有限交互预算下的样本效率；
+  \item \textbf{长上下文视频指标}：FVD、PSNR、SSIM 以及长时一致性指标。
+\end{itemize}
+
+\textbf{多步滚动}是 SSM 世界模型的核心挑战。SSM 的递归形式在推理时每步只更新状态，计算成本低，但多步滚动中状态误差会逐步累积。与 Transformer 的全局注意力相比，SSM 的状态压缩会丢失部分历史信息，长程精确检索能力较弱。缓解方法包括：多尺度 SSM 堆叠、状态维度扩展、与局部注意力混合、以及在滚动中加入误差校正。
+
+\begin{definition}[SSM 世界模型的滚动误差] \label{def:ssm-rollout-error}
+给定预测时域 \(H\)，SSM 世界模型的滚动误差取第 \(H\) 步的平方误差：
+\begin{equation}
+   \label{eq:ssm-rollout-error}
+   \mathcal{E}(H) = \mathbb{E}\left[\left\| s_H - \hat{s}_H \right\|^2\right],
+\end{equation}
+其中 \(s_H\) 为第 \(H\) 步的真实状态，\(\hat{s}_H\) 为 SSM 预测状态。误差增长率 \(\rho(H)=\mathcal{E}(2H)/\mathcal{E}(H)\) 与定义~\ref{def:rollout-error-growth-ch2} 相同：\(\rho\to 1\) 表示误差饱和；\(\rho\to 2\) 表示第 \(H\) 步的平方误差随时域线性增长；\(\rho\to 4\) 表示范数线性增长；\(\rho\) 随 \(H\) 继续变大表示指数发散。
+\end{definition}
+
+\begin{remark}
+SSM 世界模型的评测需要区分“短时预测精度”和“长时滚动稳定性”。许多 SSM 在短时预测上表现优异，但在长时滚动中因状态压缩和误差累积而发散。第13章第13.3.3节讨论闭环评测的统计显著性分析，第13.6节讨论高效推理技术，这些内容与 SSM 世界模型的部署直接相关。
+\end{remark}
+
+\section{SSM 与 JEPA、Transformer 的融合}
+
+\subsection{SSM-Transformer 混合架构}
+
+SSD 框架的理论意义在于：它揭示了 SSM 和 Transformer 并非对立的架构，而是同一数学结构的不同视角。这一洞察为设计混合架构提供了理论基础。Jamba 按注意力与 Mamba 约 1:7 的比例稀疏插入注意力层，并每隔一层使用 MoE。Zamba 以 Mamba 为骨干，每隔 6 个 Mamba 块插入一个共享的注意力/MLP 块\cite{jamba2024,zamba2024}。二者都在保持长序列建模效率的同时，保留注意力机制在精确检索任务上的优势。
+
+混合架构的设计原则是：在需要精确检索和长程依赖的位置使用注意力层，在需要高效序列处理的位置使用 SSM 层。这一设计充分利用了 SSM 的线性复杂度和注意力的精确检索能力，在多个基准上取得了优于纯 SSM 或纯 Transformer 的性能。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    node distance=0.95cm,
+    layer/.style={rectangle, rounded corners, draw=structurecolor!80, thick,
+                 fill=structurecolor!10, minimum width=5.5cm, minimum height=1.1cm,
+                 align=center, font=\footnotesize},
+    attn/.style={rectangle, rounded corners, draw=orange!80!black, thick,
+                 fill=orange!10, minimum width=5.5cm, minimum height=1.1cm,
+                 align=center, font=\footnotesize},
+    ffn/.style={rectangle, rounded corners, draw=black!50, thick,
+                fill=black!5, minimum width=5.5cm, minimum height=1.1cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor!80, >=Stealth},
+    label/.style={font=\footnotesize, align=left, text=black!70, anchor=west}
+  ]
+    % ================= 主干网络节点 =================
+    \node[layer, fill=gray!15, draw=gray!60] (input) {Input Token Embedding};
+    \node[layer, below=of input] (mamba1) {\textbf{Mamba Layer}\\(Selective SSM)};
+    \node[attn, below=of mamba1] (attn1) {\textbf{Attention Layer}\\(Global Retrieval)};
+    \node[layer, below=of attn1] (mamba2) {\textbf{Mamba Layer}\\(Selective SSM)};
+    \node[ffn, below=of mamba2] (moe) {\textbf{MLP / MoE Layer}\\(Feature Transform)};
+    \node[layer, below=of moe] (mamba3) {\textbf{Mamba Layer}\\(Selective SSM)};
+    \node[layer, fill=gray!15, draw=gray!60, below=of mamba3] (output) {Output Prediction};
+
+    % ================= 垂直连接线 =================
+    \foreach \i/\j in {input/mamba1, mamba1/attn1, attn1/mamba2, mamba2/moe, moe/mamba3, mamba3/output} {
+      \draw[arrow] (\i.south) -- (\j.north);
+    }
+
+    % ================= 右侧功能标注 =================
+    \node[label, right=0.8cm of mamba1] {线性复杂度\\长程记忆};
+    \node[label, right=0.8cm of attn1] {二次复杂度\\精确检索};
+    \node[label, right=0.8cm of mamba2] {线性复杂度};
+    \node[label, right=0.8cm of moe] {非线性特征};
+    \node[label, right=0.8cm of mamba3] {线性复杂度};
+
+    % ================= 左侧 Hybrid Block 大括号 =================
+    \draw[decorate, decoration={brace, amplitude=10pt, mirror}, thick, structurecolor!80]
+      ([yshift=0.2cm]mamba1.north west) -- ([yshift=-0.2cm]attn1.south west)
+      node[midway, left=0.5cm, rotate=90, font=\small\bfseries, text=structurecolor!80] {Hybrid Block};
+  \end{tikzpicture}}
+  \caption{SSM-Transformer 混合架构。Mamba 层（蓝色）提供线性复杂度的长程序列建模，Attention 层（橙色）负责精确的全局检索，MLP/MoE 层（灰色）进行非线性特征变换。}
+  \label{fig:ssm-transformer-hybrid}
+\end{figure}
+
+\subsection{SSM 与物理约束的融合}
+
+Akasha 2 提出了 Hamiltonian 状态空间对偶与视觉-语言联合嵌入预测架构，将 Mamba-3 选择性 SSM 与稀疏 Hamiltonian 专家混合（SMoE-HE）结合，通过辛积分强制潜在物理守恒定律\cite{akasha2-2026}。这一工作展示了 SSM 与物理约束、JEPA 范式融合的潜力。
+
+\begin{definition}[Hamiltonian 状态空间对偶] \label{def:hamiltonian-ssd}
+Hamiltonian 状态空间对偶将 SSM 的状态更新约束在辛流形上，使状态的演化满足 Hamilton 方程：
+\begin{equation}
+   \label{eq:hamiltonian-ssd}
+   \frac{d}{dt} \begin{pmatrix} q \\ p \end{pmatrix} = \begin{pmatrix} 0 & I \\ -I & 0 \end{pmatrix} \begin{pmatrix} \partial H / \partial q \\ \partial H / \partial p \end{pmatrix},
+\end{equation}
+其中 $q$ 和 $p$ 分别为广义坐标和动量，$H$ 为 Hamilton 函数。该约束使状态按 Hamilton 方程演化；对守恒系统，能量可保持，有驱动时能量会改变。
+\end{definition}
+
+\subsection{SSM 与视频扩散的融合}
+
+Long-Context State-Space Video World Models 展示了 SSM 与视频扩散模型融合的可行性\cite{po2025longcontext}。该方法将 SSM 集成到视频扩散模型中，用 SSM 替代部分注意力层来捕获长程时间依赖。块级 SSM 扫描方案在块内使用密集局部注意力保证帧间连贯性，在块间使用 SSM 递归传递长期记忆。
+
+这一融合的核心价值在于：SSM 提供了长序列建模的线性复杂度，而视频扩散模型提供了高保真的视觉生成能力。二者的结合使世界模型能够在保持视觉质量的同时，扩展到更长的交互时域。
+
+\begin{table}[htbp]
+  \caption{SSM 融合架构设计空间}
+  \label{tab:ssm-fusion-design}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.16\textwidth}p{0.18\textwidth}p{0.18\textwidth}p{0.16\textwidth}}
+  \toprule
+  \textbf{融合对象} & \textbf{融合位置} & \textbf{代表工作} & \textbf{适用场景} & \textbf{主要风险} \\
+  \midrule
+  Transformer & 稀疏插入注意力 & Jamba, Zamba & 长序列语言/多模态 & 混合比例难调 \\
+  JEPA & 预测器骨干 & SSM-JEPA & 长时潜在预测 & 相位/语义对齐 \\
+  物理约束 & 状态更新 & Akasha 2 & 物理一致世界模型 & 约束过强损表达 \\
+  视频扩散 & 时序记忆层 & Long-Context SSM Video & 长上下文视频生成 & 块边界不一致 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{局限、评测与开放问题}
+
+\subsection{SSM 世界模型的主要局限}
+
+尽管 SSM 在世界模型中展现出潜力，但其局限同样明显：
+
+\begin{itemize}
+  \item \textbf{状态容量有限}：SSM 将历史压缩到固定维度的状态中，长程精确检索能力弱于全局注意力。在需要“记住某个具体细节”的任务中，SSM 可能丢失信息；
+  \item \textbf{选择性扫描的硬件依赖}：Mamba 的硬件感知算法与 GPU 架构、CUDA 内核强耦合，复现和移植成本高。不同硬件平台上的效率可能差异很大；
+  \item \textbf{动作条件化尚不成熟}：SSM 世界模型的动作注入方式（拼接、参数调制、条件递归）各有局限，尚未形成像 VLA/WAM 那样成熟的范式；
+  \item \textbf{多步滚动误差累积}：SSM 的递归形式在长时滚动中状态误差会累积，与 RSSM 的 GRU 面临类似问题，但 SSM 的状态压缩可能使误差更难校正；
+  \item \textbf{与闭环规划的耦合不足}：现有 SSM 世界模型多用于开环预测或 MBRL 的想象轨迹，尚未像 Dreamer/WAM 那样形成完整的“世界模型—策略—闭环”体系。
+\end{itemize}
+
+\subsection{评测现状与缺口}
+
+SSM 世界模型的评测主要集中在 Memory Maze、Minecraft、Minigrid Memory、Atari 100k 和长上下文视频指标上。这些评测各有侧重，但存在三个缺口：
+
+\begin{itemize}
+  \item \textbf{缺少动作条件化的系统评测}：现有评测多关注预测精度或任务回报，很少系统评估“动作跟随精度”和“反事实响应”；
+  \item \textbf{缺少长时滚动的标准化指标}：不同工作使用不同的滚动长度和误差指标，结果难以直接比较；
+  \item \textbf{缺少与 Transformer/RSSM 的公平对照}：在相同数据、相同预算下的对照实验仍然不足。
+\end{itemize}
+
+第13章第13.1.2节的 L0-L7 评测阶梯和第13.1.3节的五维评测框架，为 SSM 世界模型的系统评测提供了参考框架。读者可以将 SSM 世界模型的评测结果映射到 L0-L7 阶梯中，避免用单一指标判断优劣。
+
+\subsection{开放问题}
+
+SSM 世界模型的开放问题包括：
+
+\begin{itemize}
+  \item \textbf{状态容量与长程检索的权衡}：如何在保持线性复杂度的同时提升状态容量和精确检索能力？多尺度 SSM、混合注意力、外部记忆是可能的路径；
+  \item \textbf{动作条件化的统一框架}：如何设计一种与具身动作空间无关、又能精确响应动作的 SSM 条件化方式？
+  \item \textbf{SSM 与 WAM 的结合}：SSM 能否作为 World Action Model 的序列骨干，替代 Transformer 的长程记忆层？第10章的 DreamZero/GR00T 2 使用视频扩散骨干，SSM 是否能在保持实时性的同时提供更长程的记忆？
+  \item \textbf{SSM 世界模型的安全部署}：SSM 的状态压缩是否会导致关键安全信息的丢失？如何量化 SSM 世界模型的不确定性？
+  \item \textbf{跨尺度 SSM 世界模型}：如何将 SSM 的多尺度堆叠从时间维度扩展到空间维度，支持 3D/4D 世界模型的长时建模？
+\end{itemize}
+
+
+% ============================================================
+\section{本章小结}
+\label{sec:summary-ch7}
+% ============================================================
+
+本章系统介绍了状态空间模型 SSM 及其在世界模型中的应用。第7.1节介绍了 SSM 的数学基础，包括连续形式、离散化方法以及递归和卷积两种表示，并特别强调了卷积形式仅在时不变参数下成立、SSM 的因果性使其适合世界模型的在线滚动。第7.2节介绍了 S4 的结构化参数化和 HiPPO 初始化对长序列建模能力的关键作用。第7.3节介绍了 Mamba 的选择机制和硬件感知算法（内存 I/O 约降至原来的 \(1/N\)）、Mamba-2 通过状态空间对偶框架建立 SSM 与注意力理论联系的重要进展（速度提升 2--8 倍），以及 Mamba-3 的推理优先设计（MIMO 变体用一半状态大小匹配 Mamba-2 的性能）。第7.4节介绍了 RWKV 架构，明确了 RWKV 作为 RNN 与线性注意力混合架构的定位，梳理了 RWKV-4 到 RWKV-7 的架构演进。第7.5节是本章核心，系统讨论了 SSM 作为世界模型的训练目标（下一 Token 预测、时序 ELBO、表征预测、动作条件预测）、动作条件化的三种方式（输入拼接、参数调制、条件递归）、代表架构（长上下文视频世界模型、MWM、DRAMA、SSM-JEPA）以及评测与多步滚动问题。第7.6节讨论了 SSM 与 Transformer、JEPA、物理约束和视频扩散的融合，并给出了融合架构设计空间表。第7.7节讨论了 SSM 世界模型的局限、评测缺口与开放问题。
+
+按第2章的主线，SSM 的核心模型偏差是\textbf{长程精确检索失效}与\textbf{状态容量瓶颈}。SSM 把历史压进固定维度的状态，计算量随序列长度线性增长。若任务要在许多步之后仍找回某个细节，这种压缩会丢掉该细节。若任务还要求保留过去某帧的几何细节，固定维度的潜状态会遗忘这些信息，多步滚动时误差随之累积。诊断时可看序列复制准确率、误差增长率 \(\rho(H)\) 和状态容量扫描。缓解办法包括混合注意力、多尺度堆叠，以及与 JEPA 结合。
+
+SSM 范式与第4章的 RNN 范式、第5章的视频生成世界模型（自回归与扩散）和第6章的 JEPA 范式共同构成了世界模型研究的多条技术路线。SSM 的核心优势在于：线性复杂度的序列处理、强长期依赖建模能力，以及训练时并行、推理时递归的灵活特性。这些优势使 SSM 特别适合需要长时记忆和高效推理的世界模型应用。但 SSM 也面临状态容量有限、硬件依赖强、动作条件化不成熟和多步滚动误差累积等挑战。SSM 与 JEPA、Transformer、物理约束的融合进一步展示了不同范式融合的潜力，为构建兼具长时建模能力和抽象表征能力的通用世界模型提供了新的路径。测试时训练（TTT）范式、AdaJEPA 持续学习在第13章第13.5节介绍；WorldCache、DISK、CompACT、WAMJET、Flash-WAM 等高效推理技术在第13.6节介绍。
+
+\textbf{本章遗留问题与第8章任务。} 本章反复出现“长程序列压缩”“状态容量瓶颈”等问题。第8章将转向一个全新的表示维度：3D/4D 几何世界模型。SSM 把历史压缩成了一个抽象的潜状态，而 3D/4D 模型（如 NeRF、3DGS、占据栅格）则试图在三维空间中显式维护物体的存在与位置。第8章将回答：2D 序列预测如何扩展到 3D 几何？显式几何如何弥补 SSM 在长程空间检索上的不足？NeRF 与 3DGS 各自的偏差形态是什么？读者应带着本章的失败模式表阅读第8章，比较序列压缩与空间表征在模型偏差上的根本差异。
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 请推导 SSM 从连续形式到离散形式的双线性变换过程，并说明离散化步长 $\Delta$ 的物理含义。双线性变换与 ZOH 有何区别？
+  \item[\textbf{[基础]}] 为什么 SSM 可以同时具有递归形式和卷积形式？这两种形式分别在训练和推理阶段有什么优势？为什么选择机制引入后卷积形式不再直接适用？
+  \item[\textbf{[基础]}] S4 的 HiPPO 初始化对长序列建模能力有何影响？如果使用随机初始化，可能会发生什么？
+  \item[\textbf{[基础]}] Mamba 的选择机制如何使 SSM 的参数随时间变化？这一设计如何提升模型处理信息密集数据的能力？为什么 Mamba 必须使用并行扫描而非 FFT？
+  \item[\textbf{[基础]}] Mamba 的硬件感知算法通过什么方式将内存 I/O 约降至原来的 \(1/N\)？请描述 HBM 与 SRAM 的分工。
+  \item[\textbf{[基础]}] Mamba-2 的状态空间对偶框架建立了 SSM 与注意力之间的什么联系？请用半可分矩阵的直观解释说明 SSD 为什么能让 Mamba-2 更快。
+  \item[\textbf{[基础]}] Mamba-3 的三项核心方法改进是什么？为什么 Mamba-3 被称为“推理优先”的状态空间模型？它的 MIMO 变体用多大的状态维度匹配了 Mamba-2 的什么维度？
+  \item[\textbf{[基础]}] 请比较 SSM、Mamba、Mamba-2、Mamba-3 和 RWKV 在参数时变性、核心机制和训练复杂度上的差异。
+  \item[\textbf{[基础]}] RWKV 的 WKV 机制与 Transformer 的自注意力有何联系与区别？为什么说 RWKV 不是严格意义上的 SSM？
+  \item[\textbf{[基础]}] RWKV-5（Eagle）和 RWKV-6（Finch）分别引入了哪些架构改进？矩阵值状态相比向量值状态有何优势？
+  \item[\textbf{[基础]}] 请用表~\ref{tab:ssm-vs-gru-transformer} 的框架，比较 GRU/RSSM、选择性 SSM 和 Transformer 在世界模型中的角色、优势和风险。
+  \item[\textbf{[基础]}] SSM 世界模型的训练目标有哪些？请分别说明下一 Token 预测、时序 ELBO、表征预测和动作条件预测的适用场景。
+  \item[\textbf{[基础]}] SSM 世界模型的动作条件化有哪三种方式？请分别说明其动作注入位置、优点和局限，并给出一个你认为最适合具身操作场景的设计。
+  \item[\textbf{[基础]}] 长上下文视频世界模型如何利用 SSM 扩展时间记忆？块级 SSM 扫描方案的设计动机是什么？该方法为什么坚持因果序列建模？
+  \item[\textbf{[思辨]}] SSM 与 JEPA 的结合为什么能够实现“锁相”的长时预测？这一结果来自开源实现而非正式论文，应如何谨慎对待？
+  \item[\textbf{[思辨]}] 请说明“长程精确检索失效”与“多步滚动发散”分别对应第2.3节模型偏差的哪一个层面。在迷宫寻路与物体精细操作两个任务中，哪一个任务更容易触发上述失败？
+  \item[\textbf{[思辨]}] 请比较 SSM-Transformer 混合架构、SSM-JEPA 融合、SSM-物理约束融合和 SSM-视频扩散融合的核心思路和适用场景。
+  \item[\textbf{[基础]}] SSM 世界模型的主要局限有哪些？请至少列出三项，并说明每项局限对应的可能缓解路径。
+  \item[\textbf{[实现]}] 请实现序列复制任务，测试 4 层 Mamba-2 mini 与 4 层 Transformer 在不同延迟步数（10 到 200）下的复制准确率。绘制折线图，观察 SSM 从第几步开始出现明显的检索失效。
+  \item[\textbf{[实现]}] 在上题基础上，尝试增加 SSM 的状态维度（如从 16 增加到 64 和 128），观察长程检索能力是否随之提升，并记录显存占用与推理延迟的变化。尝试用 SSM 替换 Dreamer 中的 GRU，观察在 Minigrid Memory 上的样本效率与回报变化。
+  \item[\textbf{[思辨]}] 假设你要设计一个 SSM-JEPA 世界模型用于长时程机器人操作，请给出你的训练目标、动作条件化方式、滚动预测策略和评测协议，并预测它可能出现的失败模式。
+\end{problemset}
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

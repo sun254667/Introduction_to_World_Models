@@ -1,0 +1,112 @@
+\documentclass[lang=cn,newtx,10pt,scheme=chinese,
+               bibend=biber,
+               citestyle=numeric,bibstyle=numeric]{elegantbook}
+
+\title{世界模型导论}
+\subtitle{Introduction to World Models}
+\author{孙源良 \quad 吕凤毛 \quad 方政儒等}
+\date{2026}
+\version{1.0}
+\bioinfo{适用对象}{本科生、研究生及研究者}
+
+\setcounter{tocdepth}{3}
+
+% 封面和徽标可暂时注释，避免缺少图片文件
+% \logo{logo-blue.png}
+\cover{wm_cover.jpg}
+% 封面与配图：优先 assets/，并保留 ElegantBook 默认目录以便兼容
+\graphicspath{{./assets/cover/}{./assets/figures/}{./figure/}{./figures/}{./image/}{./images/}}
+
+\usepackage{array}
+\newcommand{\ccr}[1]{\makecell{{\color{#1}\rule{1cm}{1cm}}}}
+
+\definecolor{customcolor}{RGB}{32,178,170}
+\colorlet{coverlinecolor}{customcolor}
+\usepackage{cprotect}
+
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, calc, decorations.pathreplacing, matrix}
+\usepackage{adjustbox}
+% 全书配图统一规格：箭头、线宽，以及超出页宽时等比缩小
+\tikzset{>=Stealth, line cap=round, line join=round}
+\newcommand{\figfit}[1]{\adjustbox{max width=\linewidth}{#1}}
+
+\setCJKfamilyfont{kai}{FandolKai-Regular}[Extension=.otf,AutoFakeBold=true]
+\setCJKfamilyfont{zhkai}{FandolKai-Regular}[Extension=.otf,AutoFakeBold=2.5]
+\emergencystretch=3em
+\renewcommand{\UrlBreaks}{\do\/\do\-\do\.\do\=\do\_\do\:\do\?\do\&\do\#}
+
+\usepackage{tcolorbox} % 引入画框宏包
+\usepackage{placeins}
+
+% 定义一个新的引用框环境，命名为 highlightquote
+\newtcolorbox{highlightquote}{
+  colback=red!5,        % 背景色：非常浅的红色（也可以改成 red!10 稍深一点）
+  colframe=red!75!black,% 边框颜色：偏深的红色
+  boxrule=1.2pt,        % 边框线条粗细
+  arc=2mm,              % 圆角弧度
+  left=4mm, right=4mm, top=3mm, bottom=3mm, % 内部文字与边框的距离
+  fontupper=\small      % 框内字体大小
+}
+
+\addbibresource[location=local]{bib/reference.bib}
+% 技术报告类型统一印出全称，避免 biblatex 默认缩写 Tech. rep.
+\DefineBibliographyStrings{english}{
+  techreport = {Technical Report},
+}
+
+\usepackage{longtable}
+\usepackage{booktabs}
+
+% 四个单元在目录和部首页显示为“第X单元”
+\renewcommand{\thepart}{第\zhnumber{\arabic{part}}单元}
+
+
+\begin{document}
+
+\maketitle
+\frontmatter
+
+\input{docs/00-frontmatter/preface}
+\input{docs/00-frontmatter/acknowledgements}
+
+\tableofcontents
+
+\mainmatter
+
+\input{docs/00-frontmatter/symbols}
+
+% ==================== 第一单元 基础单元 ====================
+
+\part{基础单元}
+
+\input{docs/01-foundations/ch01-intro}
+\input{docs/01-foundations/ch02-math}
+\input{docs/01-foundations/ch03-multimodal}
+
+% ==================== 第二单元 模型单元 ====================
+
+\part{模型单元}
+
+\input{docs/02-models/ch04-latent}
+\input{docs/02-models/ch05-video}
+\input{docs/02-models/ch06-jepa}
+\input{docs/02-models/ch07-ssm}
+\input{docs/02-models/ch08-geometry}
+\input{docs/02-models/ch09-code}
+
+% ==================== 第三单元 系统单元 ====================
+
+\part{系统单元}
+
+\input{docs/03-systems/ch10-embodied}
+\input{docs/03-systems/ch11-driving}
+\input{docs/03-systems/ch12-multiagent}
+
+% ==================== 第四单元 评测与部署单元 ====================
+
+\part{评测与部署单元}
+
+\input{docs/04-evaluation/ch13-eval}
+
+\end{document}

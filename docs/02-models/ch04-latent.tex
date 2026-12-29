@@ -1,0 +1,852 @@
+% 第4章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{经典潜在状态世界模型}
+\label{ch:latent-wm}
+\begin{refsection}
+
+\begin{introduction}
+  \item 基于 RNN 的世界模型：V-M-C 三模块架构
+  \item 循环状态空间模型 RSSM：确定性路径与随机性路径
+  \item 训练稳定性：后验坍塌、KL 平衡、free bits 与模型利用
+  \item Dreamer 系列：从潜在想象到跨领域统一，再到可扩展离线学习
+  \item 决策范式：在线规划、策略学习与混合规划
+  \item 对象中心世界模型与层次化世界模型
+  \item 经典架构的评测协议、局限性与演进方向
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{架构理解}：说明 V-M-C、RSSM、Dreamer 与 TD-MPC 的核心组件和数据流；
+  \item \textbf{训练目标}：写出 RSSM 的时序 ELBO，解释 KL balancing 与 free bits 的区别，说明 latent overshooting 的作用；
+  \item \textbf{决策范式}：比较在线规划、策略学习与混合规划的优缺点和适用场景；
+  \item \textbf{偏差与诊断}：说明后验坍塌、模型利用与长时发散如何体现第2章的模型偏差主线，并能给出诊断指标；
+  \item \textbf{扩展与局限}：理解对象中心、层次化扩展的动机，以及重建瓶颈、动作条件化和规划复杂度的限制；
+  \item \textbf{评测意识}：了解 DMControl、Atari 100k、DMLab、Minecraft 等代表性评测协议。
+\end{itemize}
+
+\vspace{0.5\baselineskip}
+第2章建立了世界模型的数学基础，将世界模型形式化为动力学先验、滤波后验和重建解码器三组核心分布的学习，并介绍了 ELBO、变分推断、误差传播和规划算法等数学工具。第3章说明观测如何进入模型，以及多模态信号如何收成统一世界状态。本章将在这些基础上，深入探讨经典潜在状态世界模型的设计原理与演进脉络。RSSM 和 Dreamer 默认的观测主要是图像；真实系统还要把第3章讨论的本体感受和动作一并写入状态。
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：经典潜在状态世界模型的演进}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+所谓“经典潜在状态世界模型”，指以紧凑潜在状态为核心表征、以重建或重构为训练信号的模型族，代表工作是 Ha \& Schmidhuber 的 V-M-C 架构、PlaNet、Dreamer 系列。本章以 RSSM/Dreamer 谱系为核心，同时把 TD-MPC/TD-MPC2 作为决策范式对照，把对象中心与层次化模型作为潜在状态模型的结构化扩展。这样可以保持技术主线，并与第5章视频生成、第6章 JEPA、第7章 SSM、第8章 3D/4D 建模并列。
+
+本章结构如下：第4.1节从最早的 VAE+MDN-RNN 架构出发，介绍感知压缩、动态建模和控制器学习的完整流程；第4.2节深入分析 RSSM 的确定性-随机性混合架构与 KL 平衡训练技术，并补充训练稳定性与失败模式；第4.3节梳理 Dreamer 系列四代演进的核心创新；第4.4节统一讨论决策范式，包括在线规划、策略学习与混合规划；第4.5节介绍对象中心、时间抽象与其他结构化扩展；第4.6节给出代表性评测协议，并分析经典架构的局限性与演进方向；第4.7节为本章小结。
+\end{tcolorbox}
+
+\textbf{本章定位与主线。} 按第1章的界定，本章讨论的是\textbf{决策型世界模型}：必须有动作条件动力学、服务于规划或策略学习，最终证据要到 L5-L7。它不属于第5章的生成式分支，也不以视觉保真度为主要目标。按第2章的主线，本章要回答的核心问题是：\textbf{在紧凑潜在状态上学习动力学时，模型偏差从哪来、如何诊断、如何缓解}。第2.3节给出的误差传播上界与模型利用差距，在本章会以三个具体形态出现：后验坍塌（表征层面的偏差）、KL 失衡（训练层面的偏差）、模型利用（决策层面的偏差）。读者在阅读 4.2-4.4 节时，应反复把这三个形态与第2章的公式对应起来。
+
+\begin{table}[htbp]
+  \caption{经典潜在状态世界模型的统一视角}
+  \label{tab:classic-unified-view}
+  \centering
+  \small
+  \begin{tabular}{p{0.13\textwidth}p{0.16\textwidth}p{0.16\textwidth}p{0.20\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{模型} & \textbf{潜在状态} & \textbf{动力学} & \textbf{训练信号} & \textbf{决策方式} \\
+  \midrule
+  V-M-C & VAE 连续 $z$ & MDN-RNN & 重建 + 负对数似然 & 线性控制器（CMA-ES） \\
+  PlaNet & RSSM $h+z$ & RSSM & 观测 ELBO + 奖励预测 & CEM-MPC 在线规划 \\
+  Dreamer & RSSM $h+z$ & RSSM & ELBO + 奖励预测；会提前终止的任务再加折扣预测 & Actor-Critic 策略学习 \\
+  TD-MPC2 & 隐式 latent & 隐式动力学 & TD + 模型预测损失 & TD + 短时域 MPC \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\section{基于 RNN 的世界模型：V-M-C 三模块架构}
+
+\subsection{循环神经网络基础：RNN、LSTM 与 GRU}
+
+在进入世界模型的具体架构之前，我们先回顾处理序列数据的基石，即循环神经网络（Recurrent Neural Network, RNN）。世界模型需要记住历史并预测未来，而 RNN 正是赋予神经网络“记忆”能力的第一个成功范式。
+
+\subsubsection{标准 RNN 与长期依赖问题}
+
+标准 RNN 在每个时间步 $t$ 接收输入 $x_t$ 和上一步的隐藏状态 $h_{t-1}$，更新当前隐藏状态：
+\begin{equation}
+  h_t = \tanh(W_{hh} h_{t-1} + W_{xh} x_t + b_h).
+\end{equation}
+其中 $h_t$ 浓缩了截至当前时刻的序列信息，可被看作一种最原始的“潜在状态”。
+
+然而，标准 RNN 在通过时间反向传播（BPTT）时，梯度会经历连乘效应。如果权重矩阵的特征值小于 1，梯度会指数级衰减（梯度消失）；如果大于 1，则会导致梯度爆炸。这使得标准 RNN 在处理长序列时，难以捕捉长距离的依赖关系。
+
+\subsubsection{LSTM：引入门控与细胞状态}
+
+为了解决长期依赖问题，长短期记忆网络（Long Short-Term Memory, LSTM）\cite{hochreiter1997lstm} 引入了\textbf{细胞状态}（Cell State）$s_c(t)$，以及输入门和输出门。1997 年的原文没有遗忘门；遗忘门由 Gers、Schmidhuber 与 Cummins 在 2000 年加入\cite{gers2000forget}。细胞状态像一条传送带，允许信息在序列中平稳传递：
+\begin{equation}
+  \begin{aligned}
+  y^{\mathrm{in}}(t) &= f_{\mathrm{in}}(\mathrm{net}_{\mathrm{in}}(t)) \quad &&\text{（输入门：决定写入什么新信息）} \\
+  y^{\mathrm{out}}(t) &= f_{\mathrm{out}}(\mathrm{net}_{\mathrm{out}}(t)) \quad &&\text{（输出门：决定输出什么信息）} \\
+  s_c(t) &= s_c(t-1) + y^{\mathrm{in}}(t)\, g(\mathrm{net}_c(t)) \quad &&\text{（更新细胞状态）} \\
+  y^{c}(t) &= y^{\mathrm{out}}(t)\, h(s_c(t))
+  \end{aligned}
+\end{equation}
+其中 $f_{\mathrm{in}}$、$f_{\mathrm{out}}$ 是门控激活，$g$ 与 $h$ 分别作用于细胞输入和细胞状态。后来加入遗忘门之后，旧的细胞状态才会被显式衰减。
+
+\subsubsection{GRU：简化的门控循环单元}
+
+门控循环单元（Gated Recurrent Unit, GRU）\cite{cho2014gru} 是 LSTM 的简化版本。它将细胞状态和隐藏状态合并，只保留两个门：重置门（Reset Gate）和更新门（Update Gate）：
+\begin{equation}
+  \begin{aligned}
+  u_t &= \sigma(W_u [h_{t-1}, x_t]) \quad &&\text{（更新门）} \\
+  r_t &= \sigma(W_r [h_{t-1}, x_t]) \quad &&\text{（重置门）} \\
+  \tilde{h}_t &= \tanh(W [r_t \odot h_{t-1}, x_t]) \\
+  h_t &= u_t \odot h_{t-1} + (1 - u_t) \odot \tilde{h}_t
+  \end{aligned}
+\end{equation}
+这里采用 Cho 等人 2014 年的写法：更新门 \(u_t\) 越大，越保留上一时刻状态。后来有的实现把两项对调，写成 \((1-u_t)h_{t-1}+u_t\tilde{h}_t\)。更新门记为 \(u_t\)，以免与潜变量 \(z_t\) 重名。由于 GRU 参数量更少、计算效率更高，它在后来的世界模型中（如 RSSM 的确定性路径）被广泛采用。
+
+\begin{note}
+在接下来的经典世界模型中，Ha \& Schmidhuber 的 MDN-RNN 使用了 LSTM，而 PlaNet 和 Dreamer 中的 RSSM 则使用了 GRU。读者在阅读时，可以将它们视作对上述基础单元的实例化应用。
+\end{note}
+
+
+\subsection{整体架构：V-M-C 三模块设计}
+
+2018 年，Ha 和 Schmidhuber 将视觉控制拆成可分别训练的 V、M、C：V 和 M 用梯度学习，很小的线性 C 用 CMA-ES 学习\cite{ha2018world}。该架构将视觉控制问题拆解为三个模块，分别负责感知压缩、动态预测和动作选择，构成了一个完整的“感知—预测—行动”闭环。
+
+\begin{definition}[V-M-C 世界模型架构] \label{def:vmc}
+Ha \& Schmidhuber 的世界模型由三个组件构成：
+\begin{itemize}
+  \item \textbf{视觉模块（V）}：一个变分自编码器（VAE），将 $64 \times 64$ 的 RGB 图像压缩为潜在向量 $z_t$。CarRacing 用 32 维，VizDoom 用 64 维。编码器由四层卷积网络构成，解码器由四层转置卷积网络构成；
+  \item \textbf{记忆模块（M）}：一个混合密度网络循环神经网络（MDN-RNN）。CarRacing 的 LSTM 有 256 个隐藏节点，VizDoom 有 512 个。输出为含 5 个分量、对角协方差的混合高斯分布。MDN-RNN 接收当前潜在状态 $z_t$ 和动作 $a_t$，预测下一时刻潜在状态 $z_{t+1}$ 的分布；
+  \item \textbf{控制器（C）}：一个\textbf{单层线性模型}。CarRacing 把 LSTM 隐藏状态 $h_t$ 和潜在状态 $z_t$ 映射到动作，共 867 个参数；VizDoom 的控制器读取 $z_t$ 以及 LSTM 的细胞状态和隐藏状态，共 1088 个参数，公开步骤里不加偏置。训练用 \textbf{CMA-ES（进化策略）}：CarRacing 在真实环境中训练，VizDoom 在模型梦境中训练后迁回真实环境。
+\end{itemize}
+\end{definition}
+
+这一架构的设计哲学体现了计算效率与表征能力的精妙权衡。VAE 将高维像素观测压缩为低维潜在向量，使得后续的动态建模可以在紧凑的空间中进行；MDN-RNN 以混合高斯分布的形式输出对未来潜在状态的预测，自然地刻画了环境动态中的随机性；控制器采用极简的线性模型，参数极少，因此既可以直接在真实环境中训练，也可以在世界模型生成的梦境中训练\cite{ha2018world}。
+
+V-M-C 架构的关键洞察在于：\textbf{将感知、预测和决策分解为独立的模块，每个模块只负责一个子任务}。这种分解使得每个模块可以用最适合其任务的方法来训练：VAE 使用重建损失和 KL 正则化，MDN-RNN 使用负对数似然，控制器使用 CMA-ES。三个模块组合起来，构成了一个完整的智能体系统。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    module/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                   fill=structurecolor!10, minimum width=2.4cm, minimum height=1.2cm,
+                   align=center, font=\footnotesize},
+    data/.style={rectangle, rounded corners, draw=second, thick,
+                 fill=second!10, minimum width=1.6cm, minimum height=0.75cm,
+                 align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor, >=Stealth}
+  ]
+    \node[data] (o) at (0,0) {观测 $o_t$};
+    \node[module] (V) at (2.7,0) {\textbf{V 模块}\\VAE\\视觉压缩};
+    \node[data] (z) at (5.4,0) {潜在 $z_t$};
+    \node[module] (C) at (8.1,0) {\textbf{C 模块}\\线性控制器\\读入 $z_t,h_t$};
+    \node[data] (a) at (10.8,0) {动作 $a_t$};
+
+    \node[data] (zp) at (2.7,-2.2) {预测 $z_{t+1}$};
+    \node[module] (M) at (5.4,-2.2) {\textbf{M 模块}\\MDN-RNN\\动态预测};
+    \node[data] (h) at (8.1,-2.2) {隐状态 $h_t$};
+
+    \draw[arrow] (o) -- (V);
+    \draw[arrow] (V) -- (z);
+    \draw[arrow] (z) -- (C);
+    \draw[arrow] (C) -- (a);
+    \draw[arrow] (z) -- (M);
+    \draw[arrow] (M) -- (zp);
+    \draw[arrow] (M) -- (h);
+    \draw[arrow] (h) -- (C);
+    \draw[arrow] (a.south) -- ++(0,-3.35) -| (M.south);
+    \node[font=\scriptsize, text=structurecolor] at (8.1,-3.55) {动作送入 M};
+  \end{tikzpicture}}
+  \caption{V-M-C 世界模型的完整架构。观测 $o_t$ 经 VAE 压缩为潜在 $z_t$；控制器读取 $z_t$ 与隐藏状态 $h_t$ 输出动作 $a_t$；MDN-RNN 接收 $z_t$ 与 $a_t$，预测下一时刻潜在状态 $z_{t+1}$ 并更新 $h_t$。控制器为单层线性模型，用 CMA-ES 训练；CarRacing 为 867 个参数，VizDoom 为 1088 个参数。}
+  \label{fig:vmc-arch}
+\end{figure}
+
+\subsection{VAE 编码器与解码器}
+
+视觉模块采用变分自编码器（VAE）实现感知压缩\cite{kingma2014auto}。编码器 $q_{\phi}(z_t \mid o_t)$ 将输入图像 $o_t$ 映射为潜在空间中的高斯分布参数 $(\mu_t, \sigma_t)$，然后通过重参数化技巧采样得到潜在向量 $z_t$。解码器 $p_{\theta}(o_t \mid z_t)$ 则从潜在向量重建原始图像。VAE 的训练目标是最小化重建误差与 KL 正则化项的加权和：
+
+\begin{equation}
+  \label{eq:vae-loss}
+  \mathcal{L}_{\text{VAE}}(\theta, \phi)
+  = \mathbb{E}_{q_{\phi}} \left[ \| o_t - \hat{o}_t \|^2 \right]
+  + \beta \, \mathrm{KL}\left( q_{\phi}(z_t \mid o_t) \parallel \mathcal{N}(0, I) \right).
+\end{equation}
+
+其中 $\beta$ 为 KL 项的权重。当 $\beta = 1$ 时，该式是 World Models 使用的代理目标：重建项仍是平方误差，并不是字面上的标准高斯 ELBO。当 $\beta > 1$ 时，模型更强调潜在空间的解耦性，这一变体被称为 $\beta$-VAE\cite{higgins2017beta}。Ha \& Schmidhuber 的公开代码把总 KL 的下限设为 \(0.5 N_z\)，而不是按维写成 \(\lambda=0.5/\mathrm{dim}\)。CarRacing 取 \(N_z=32\)，阈值是 16 nats。
+
+训练完成后，控制器读取潜在向量 \(z_t\) 和隐藏状态 \(h_t\)，MDN-RNN 也在潜在空间里预测下一步，决策回路因此不再经过解码器。解码器仍然保留：把 MDN-RNN 采样得到的潜变量送进解码器，就能画出可以观看的梦境画面。
+
+\begin{remark}
+VAE 的编码器-解码器设计与第5章视频生成世界模型形成鲜明对比。第5章的 Sora 使用视频压缩网络将视频压缩到低维潜在空间，然后在潜在空间中进行扩散生成，最终通过解码器重建像素视频。V-M-C 中的 VAE 只负责感知压缩，不参与动态预测；而 Sora 的视频压缩网络与扩散过程紧密耦合，共同构成生成式世界模型。
+\end{remark}
+
+\subsection{MDN-RNN 动力学模型}
+
+记忆模块的核心是混合密度网络循环神经网络（MDN-RNN）\cite{ha2018world}。与普通的确定性 RNN 不同，MDN-RNN 的输出是一个混合高斯分布，能够自然地表示环境动态中的不确定性。其数学形式为：
+
+\begin{equation}
+  \label{eq:mdn-rnn}
+  \begin{aligned}
+  h_t &= \mathrm{LSTM}(h_{t-1}, z_{t-1}, a_{t-1}), \\
+  p(z_t \mid h_t) &= \sum_{k=1}^{K} \pi_k(h_t) \,
+  \mathcal{N}\left( z_t \mid \mu_k(h_t), \mathrm{diag}(\sigma_k^2(h_t)) \right),
+  \end{aligned}
+\end{equation}
+
+其中 $K$ 为混合分量的数量。World Models 取 \(K=5\)，每个分量是对角协方差高斯，不另学相关参数。$\pi_k$、$\mu_k$ 和 $\sigma_k$ 分别为第 $k$ 个分量的权重、均值和各维标准差，均由 LSTM 的隐藏状态 $h_t$ 通过线性层计算得到。MDN-RNN 的训练目标是最小化负对数似然：
+
+\begin{equation}
+  \label{eq:mdn-loss}
+  \mathcal{L}_{\text{MDN}}(\theta) = -\sum_{t=1}^{T} \log p(z_{t} \mid h_t).
+\end{equation}
+式~\eqref{eq:mdn-rnn} 中，隐藏状态 \(h_t=\mathrm{LSTM}(h_{t-1},z_{t-1},a_{t-1})\) 汇总到上一时刻为止的潜变量和动作，所以 \(p(z_t\mid h_t)\) 给出当前潜变量 \(z_t\) 的分布。训练目标对这一分布下的 \(z_t\) 计算负对数似然。若改用当前时刻的输入来写，同一预测就是 \(p(z_{t+1}\mid z_t,a_t,h_t)\)：\(h_t\) 保留此前的历史，\(z_t\) 和 \(a_t\) 作为当前输入。
+
+MDN-RNN 的关键优势在于：它不仅能预测下一时刻潜在状态最可能的值，还能给出预测的完整概率分布。这一特性使世界模型能够在“梦境”中生成多样化的未来轨迹，为策略学习提供丰富的训练信号。
+
+\begin{definition}[混合密度网络] \label{def:mdn}
+混合密度网络（Mixture Density Network, MDN）是一种输出混合概率分布参数的神经网络。与传统神经网络输出确定性预测值不同，MDN 输出一组概率分布的参数（如混合高斯的均值、方差和权重），从而能够表示多模态的、不确定的预测结果。MDN 的训练目标是最大化观测数据在预测分布下的似然。
+\end{definition}
+
+MDN-RNN 的混合高斯输出可以捕捉环境动态中的多模态性。例如，在赛车游戏中，面对一个岔路口，未来的潜在状态可能集中在“向左转”和“向右转”两个模态上，混合高斯分布可以自然地表示这一双峰结构，而确定性预测则只能给出两个模态的均值，这往往是一个不合理的中庸状态。
+
+\begin{note}
+混合高斯输出的必要性可以用一个直观的例子说明：假设你在一个岔路口，左边是一条通往终点的捷径，右边是一条绕远路的死胡同。如果模型只输出一个确定性的预测，它可能预测出“稍微偏左又稍微偏右”的中间状态，这既不是左转也不是右转，完全没有实际意义。而混合高斯分布可以同时保留“左转”和“右转”两个模态，让下游的策略学习能够基于这两个模态分别评估后果。
+\end{note}
+
+\subsection{控制器与“梦境”学习}
+
+控制器采用一个\textbf{单层线性模型}。CarRacing 把 LSTM 隐藏状态 $h_t$ 和当前潜在状态 $z_t$ 拼接后映射到动作，共 867 个参数；VizDoom 还读入 LSTM 细胞状态，共 1088 个参数。由于控制器参数极少，既可以直接在真实环境中训练，也可以在世界模型生成的梦境中训练\cite{ha2018world}。训练使用 \textbf{CMA-ES}（协方差矩阵自适应进化策略），群体大小为 64，每个候选评估 16 次 rollout。公开脚本的初始步长是 \(\sigma=0.1\)。
+
+控制器 C 用 CMA-ES 训练。两个任务的训练环境不同：CarRacing 在真实环境中训练 C；VizDoom Take Cover 则在 VAE 与 MDN-RNN 生成的梦境中训练 C，再迁回真实环境。梦境训练时，每一轮 MDN-RNN 接收当前潜在状态 $z_t$ 和控制器输出的动作 $a_t$，采样得到下一时刻潜在状态 $z_{t+1}$，以此递推生成完整轨迹。
+
+\begin{note}
+CarRacing：冻结 V 和 M，在真实环境中用 CMA-ES 训练 C，智能体在随机赛道上行驶并覆盖赛道格点，100 次评估平均奖励 \(906\pm 21\)。VizDoom 使用 Take Cover：在 MDN-RNN 采样的潜变量环境中训练 C，再部署到真实环境；智能体只能左右移动以躲开火球，奖励是存活时间\cite{ha2018world}。
+\end{note}
+
+“梦境”学习范式的核心价值在于：\textbf{大幅降低真实环境交互成本}。在许多应用场景中，真实环境交互成本极高（如机器人损坏的风险、自动驾驶的测试成本），而“梦境”则提供了一个廉价、安全、可无限重复的训练环境。这一思想深刻影响了后续世界模型的研究。但按第2.3节，梦境中的模型偏差也会被策略利用：控制器在“梦境”中越优化，越可能利用 MDN-RNN 的偏差。短想象时域与真实数据校正用于控制这种利用；KL 平衡解决的是世界模型训练稳定性问题。
+
+
+\section{循环状态空间模型 RSSM}
+
+\subsection{从确定性 RNN 到随机状态空间模型}
+
+Ha \& Schmidhuber 的 MDN-RNN 的输出是随机的，但循环核仍是确定性 LSTM。隐藏状态 $h_t$ 要同时做两件事：保留长期历史以支持长时预测，并编码当前时刻的不确定性以支持随机性建模。单一隐藏状态很难同时满足这两个目标。
+
+为了解决这一问题，Hafner 等人提出了循环状态空间模型（RSSM）\cite{hafner2019planet,hafner2020dreamer}。RSSM 的核心思想是：\textbf{将潜在状态分解为确定性部分和随机性部分，分别承担长期记忆和当前不确定性的建模任务}。
+
+\begin{definition}[循环状态空间模型 RSSM] \label{def:rssm}
+RSSM 是一种混合确定性-随机性的潜在动态模型，由六个网络组成：
+\begin{itemize}
+  \item \textbf{编码器}：将观测 $o_t$ 映射为嵌入向量 $x_t = e_{\phi}(o_t)$；
+  \item \textbf{循环模型}：通过 GRU 维护确定性循环状态 $h_t = f_{\theta}(h_{t-1}, z_{t-1}, a_{t-1})$；
+  \item \textbf{表示模型}：从循环状态和嵌入向量推断后验分布 $q_{\phi}(z_t \mid h_t, x_t)$；
+  \item \textbf{转移预测器}：从循环状态预测先验分布 $p_{\theta}(z_t \mid h_t)$；
+  \item \textbf{解码器}：从潜在状态重建观测 \(p_{\theta}(o_t \mid h_t, z_t)\)；
+  \item \textbf{奖励模型}：从潜在状态预测奖励 \(p(r_t \mid h_t, z_t)\)。PlaNet 规划时对预测奖励求和。
+\end{itemize}
+\end{definition}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  nn/.style={rectangle, rounded corners, draw=structurecolor, thick,
+             fill=structurecolor!10, minimum width=2.05cm, minimum height=0.82cm,
+             align=center, font=\footnotesize},
+  state/.style={circle, draw=second, thick, fill=second!15,
+                minimum size=1.05cm, align=center, font=\scriptsize},
+  priorst/.style={circle, draw=structurecolor, thick, fill=structurecolor!12,
+                  minimum size=1.05cm, align=center, font=\scriptsize},
+  obs/.style={circle, draw=third, thick, fill=third!15,
+              minimum size=0.95cm, align=center, font=\footnotesize},
+  prev/.style={circle, draw=gray, thick, fill=gray!10,
+               minimum size=0.7cm, inner sep=0pt, font=\scriptsize},
+  lbl/.style={font=\scriptsize, fill=white, inner sep=1.2pt},
+  arrow/.style={->, thick, structurecolor, >=Stealth},
+  dataflow/.style={->, thick, black!60, >=Stealth}
+]
+  \node[prev] (h_prev) at (-6.55, 1.15) {\(h_{t-1}\)};
+  \node[prev] (z_prev) at (-6.55, 0.30) {\(z_{t-1}\)};
+  \node[prev] (a_prev) at (-6.55,-0.55) {\(a_{t-1}\)};
+  \node[nn] (gru) at (-4.45, 0.30) {GRU};
+  \node[state] (ht) at (-2.25, 0.30) {\(h_t\)};
+
+  \node[nn] (prior) at (-2.25, 2.20) {先验网络};
+  \node[priorst] (zprior) at (0.20, 2.20) {先验 \(z_t\)};
+
+  \node[obs] (ot) at (8.85, 2.20) {\(o_t\)};
+  \node[nn] (encoder) at (6.85, 2.20) {编码器};
+  \node[state] (xt) at (4.85, 2.20) {\(x_t\)};
+  \node[nn] (repr) at (4.85, 0.30) {表示模型};
+  \node[state] (zt) at (0.20, 0.30) {后验 \(z_t\)};
+
+  \node[nn, minimum width=2.2cm] (decoder) at (0.20,-1.90) {解码器};
+  \node[obs] (ot_hat) at (3.40,-1.90) {\(\hat{o}_t\)};
+
+  \draw[arrow] (h_prev) -- (gru);
+  \draw[arrow] (z_prev) -- (gru);
+  \draw[arrow] (a_prev) -- (gru);
+  \draw[arrow] (gru) -- (ht);
+
+  \draw[arrow] (ht) -- (prior);
+  \draw[arrow] (prior) -- (zprior);
+  \node[lbl] at (-0.85, 2.62) {\(p_\theta(z_t\mid h_t)\)};
+
+  \draw[arrow] (ot) -- (encoder);
+  \draw[arrow] (encoder) -- (xt);
+  \draw[arrow] (xt) -- (repr);
+  \draw[arrow] (repr) -- (zt);
+  \draw[arrow] (ht.south) -- ++(0,-0.62) -| node[pos=0.78, below, lbl] {\(h_t\)} (repr.south);
+  \node[lbl] at (2.35, 0.82) {\(q_\phi(z_t\mid h_t,x_t)\)};
+
+  \draw[dashed, thick, second!80!black, <->] (zprior.south) -- node[right, lbl, text=second!80!black] {KL} (zt.north);
+
+  \draw[dataflow] (zt.south) -- (decoder.north);
+  \draw[dataflow] (ht.west) -- ++(-0.45,0) |- (decoder.west);
+  \draw[dataflow] (decoder) -- (ot_hat) node[midway, above, lbl] {重建};
+  \node[lbl, text=black!65, align=center] at (6.35,-1.90) {训练重建\\使用后验};
+\end{tikzpicture}}
+  \caption{RSSM 的确定性-随机性混合架构。GRU 由 \(h_{t-1}\)、\(z_{t-1}\) 和 \(a_{t-1}\) 更新出 \(h_t\)。编码器把观测 \(o_t\) 映成嵌入 \(x_t\)。先验网络只根据 \(h_t\) 给出动力学先验 \(p_\theta(z_t\mid h_t)\)；表示模型同时读取 \(h_t\) 与 \(x_t\)，给出滤波后验 \(q_\phi(z_t\mid h_t,x_t)\)。两个分布分开画出，训练时由 KL 拉近。解码器用后验 \(z_t\) 与 \(h_t\) 重建观测。}
+  \label{fig:rssm-arch}
+\end{figure}
+
+RSSM 的核心创新在于将潜在状态分解为两个部分：确定性部分 $h_t$ 和随机性部分 $z_t$。$h_t$ 通过 GRU 循环更新，负责维护长期历史信息；$z_t$ 通过变分推断从当前观测中推断，负责表示当前时刻的不确定性。二者的结合使得 RSSM 能够同时捕捉环境的确定性动态和随机性变化。
+
+\begin{remark}
+RSSM 中的“循环”体现在 $h_t$ 的 GRU 更新上，而“状态空间”体现在 $z_t$ 的随机状态建模上。这种混合架构借鉴了状态空间模型的思想，但用神经网络替代了传统的线性动力学，因此能够处理高维、非线性的环境动态。
+\end{remark}
+
+RSSM 的确定性路径和随机性路径的分离，可以类比为人类认知中的“长期记忆”与“当前感知”的分离：长期记忆（$h_t$）记录了过去发生的事件和规律，当前感知（$z_t$）捕捉了此时此刻的具体情况。二者的结合使得智能体能够既理解过去，又感知当下。
+
+\subsection{KL 平衡与训练目标}
+
+RSSM 的观测模型训练目标是最大化证据下界（ELBO），等价于最小化负 ELBO 损失。这一单步下界重建观测，并用 KL 约束一步先验。PlaNet 同时还训练奖励模型，用潜在状态预测奖励；规划时对预测奖励求和。原文另外提出 latent overshooting，把下界推广到多步预测；它对若干其他动力学模型有帮助，但最终的 RSSM 并不需要这一项\cite{hafner2019planet}。单步下界的分解形式为：
+
+\begin{equation}
+  \label{eq:rssm-elbo}
+  \begin{aligned}
+  \mathcal{L}_{\text{ELBO}}(\theta, \phi)
+  &= \sum_{t=1}^{T} \Bigl[
+    \mathbb{E}_{q_{\phi}} \Bigl[
+      \log p_{\theta}(o_t \mid h_t, z_t)
+    \Bigr] \\
+  &\qquad - \mathrm{KL}\left( q_{\phi}(z_t \mid h_t, x_t) \parallel p_{\theta}(z_t \mid h_t) \right)
+  \Bigr].
+  \end{aligned}
+\end{equation}
+观测 ELBO 之外，PlaNet 还最大化奖励的对数似然 \(\log p(r_t \mid h_t, z_t)\)。
+
+\begin{remark}
+latent overshooting 对距离 \(d=1,\ldots,D\) 分别约束多步预测。从 \(t-d\) 时刻的滤波后验出发，沿动力学模型向前滚动 \(d\) 步，得到时刻 \(t\) 的多步先验，再用 KL 把这个多步先验拉向时刻 \(t\) 的滤波后验。\(D\) 是向前滚动的步数。PlaNet 附录中的对照显示，加上这一项后，RSSM 的表现略有下降。Dreamer 继续使用式~\eqref{eq:rssm-elbo} 的单步形式。
+\end{remark}
+
+然而，若直接最小化负 ELBO，也就是把式~\eqref{eq:rssm-elbo} 取负后当作损失，容易导致“后验坍塌”问题：编码器退化为忽略观测的常数映射，KL 散度趋近于零，但重建质量很差。后验坍塌的本质是：后验 \(q_{\phi}(z_t \mid h_t, x_t)\) 去匹配条件先验 \(p_{\theta}(z_t \mid h_t)\)，KL 散度趋近于零，编码器逐渐忽略观测。对 RSSM 来说，先验本身不必接近标准正态；坍塌发生在后验贴上条件先验的时候。这一倾向导致编码器逐渐退化，最终完全忽略观测信息。
+
+为了稳定训练，Hafner 等人引入了 KL 平衡（KL Balancing）技术\cite{hafner2021mastering}。KL 平衡的核心不是简单截断 KL，而是\textbf{对先验和后验分别停止梯度，并以不同权重更新}。一种常见的写法是：
+
+\begin{equation}
+  \label{eq:kl-balancing}
+  \begin{aligned}
+  \mathcal{L}_{\text{dyn}}(\theta)
+  &= \alpha \, \mathrm{KL}\left(
+    \mathrm{sg}(q_{\phi}(z_t \mid h_t, x_t))
+    \parallel p_{\theta}(z_t \mid h_t)
+  \right), \\
+  \mathcal{L}_{\text{rep}}(\phi)
+  &= (1-\alpha) \, \mathrm{KL}\left(
+    q_{\phi}(z_t \mid h_t, x_t)
+    \parallel \mathrm{sg}(p_{\theta}(z_t \mid h_t))
+  \right),
+  \end{aligned}
+\end{equation}
+
+其中 $\mathrm{sg}(\cdot)$ 表示停止梯度操作，$\alpha \in (0,1)$ 为平衡系数。DreamerV2 取 $\alpha = 0.8$，即 \textbf{80\% 的 KL 权重用于训练 prior 追赶 posterior，20\% 用于正则化 posterior}。$\mathcal{L}_{\text{dyn}}$ 通过停止后验的梯度来训练先验，使先验逼近后验；$\mathcal{L}_{\text{rep}}$ 通过停止先验的梯度来训练后验，使后验逼近先验。这一设计使得先验和后验能够以不同的速率学习，避免了传统 KL 散度中“强者愈强、弱者愈弱”的失衡问题\cite{hafner2021mastering}。
+
+需要特别区分 KL 平衡与 \textbf{free bits}。free bits 的典型写法是：
+
+\begin{equation}
+  \label{eq:free-bits}
+  \mathcal{L}_{\text{free}}
+  = \sum_{i=1}^{d} \max\left( \mathrm{KL}_i, \lambda \right),
+\end{equation}
+
+其中 $\mathrm{KL}_i$ 是第 $i$ 个潜在维度的 KL 项，$\lambda$ 是容忍阈值。free bits 的作用是“允许每个维度保留至少 $\lambda$ 的 KL 信息”，防止 KL 项被压到零；KL 平衡的作用是“解耦先验和后验的更新方向”。二者可以同时使用，但不是同一个机制。DreamerV1 沿用 PlaNet，把 KL 截在 3 free nats。DreamerV2 改用 KL 平衡。
+
+\begin{note}
+KL 平衡技术是 DreamerV2 稳定训练的关键之一。DreamerV1 用的是 3 free nats，还没有使用 KL 平衡。KL 平衡通过解耦先验和后验的更新，使得二者可以独立收敛，从而显著提高了训练稳定性。这一技术后来被广泛采用，成为世界模型训练的标准实践之一。按第2.3节的语言，KL 失衡是\textbf{模型偏差的一种训练期形态}：先验或后验一方主导，导致潜态丢失观测信息或丢失可预测性，最终表现为决策层面的模型利用。
+\end{note}
+
+\subsection{训练稳定性：后验坍塌、KL 平衡与模型利用}
+
+除后验坍塌外，经典潜在状态世界模型还面临三类常见失败模式。
+
+\textbf{第一，KL 失衡。} 先验或后验一方主导时，潜态会丢失观测信息或丢失可预测性。free nats 给 KL 设下限：KL 低于阈值时，损失停在该阈值上。KL 平衡用停止梯度，把先验和后验的更新分开。DreamerV1 沿用 PlaNet 的做法，把 KL 截在 3 free nats，对应 $\max(\sum_i\mathrm{KL}_i, 3)$。DreamerV2 改用 $\alpha=0.8$ 的 KL 平衡。DreamerV3 同时使用 KL 平衡和 1 nat 的 free bits：动力学项权重 $\beta_{\mathrm{dyn}}=1$，表征项权重 $\beta_{\mathrm{rep}}=0.1$，两项都取 $\max(1,\mathrm{KL})$。
+
+\textbf{第二，模型利用（model exploitation）。} 策略在想象轨迹中训练时，会主动寻找世界模型的预测误差。如果世界模型在某个状态区域的预测偏乐观，策略可能学会“利用”这一偏差，在真实环境中表现很差。缓解方法包括：限制想象时域、在想象中加入随机性、用真实数据定期校正世界模型、对奖励预测和折扣预测进行集成或不确定性估计\cite{janner2019mbpo}。按第2.3.3节，模型利用差距可定义为“想象成功率减去真实成功率”。该差距的绝对值通常随想象时域 $H$ 增大而增大；差距本身可以为负。
+
+\textbf{第三，长时滚动发散。} RSSM 在短时预测上通常较准，但滚动步数增加后，潜在状态误差会逐步累积。Dreamer 通常使用较短想象时域（如 15 步）并在每个 batch 中从真实状态重新开始想象，以控制误差累积。DreamerV4 通过 shortcut forcing 和块因果 Transformer 进一步缓解长时滚动问题\cite{hafner2025dreamer}。按第2.3.2节的多步误差增长率 \(\rho(H)\)，\(\rho(H)\) 停在 2 附近时，平方误差随时域近似线性增长；\(\rho(H)\) 随时域 \(H\) 继续增大时，误差才呈指数发散。
+
+\begin{note}
+RSSM 的首个成功应用是 PlaNet\cite{hafner2019planet}。PlaNet 在 RSSM 学习的潜在空间中使用 CEM 进行在线规划（$H=12$，$I=10$，$J=1000$），验证了潜在空间规划的可行性。CEM 的定义、PlaNet 的规划流程及其与 Dreamer 的对比见第 4.4 节。
+\end{note}
+
+
+\section{Dreamer 系列：从 V1 到 V4}
+
+\subsection{DreamerV1：在想象中学习}
+
+DreamerV1 在 PlaNet 的基础上进行了关键改进：用可微分的 Actor-Critic 学习替代了在线规划\cite{hafner2020dreamer}。DreamerV1 的训练在同一循环里交错进行三步：动力学学习、行为学习和环境交互。
+
+\textbf{动力学学习。} 世界模型在真实环境收集的经验上学习。世界模型包括 RSSM 和奖励预测器。只在会提前终止的任务上，DreamerV1 才另加折扣预测器：用二分类器从潜状态预测折扣因子，软标签为 0 和 \(\gamma\)，代码里的名字是 \texttt{pcont}。训练目标是最小化负 ELBO 损失（包括重建项和 KL 正则化项）以及奖励预测误差；会提前终止的任务再计入折扣预测误差：
+
+\begin{equation}
+  \label{eq:dreamer-world-model}
+  \mathcal{L}_{\text{WM}}(\theta, \phi)
+  = {-}\mathcal{L}_{\text{ELBO}}
+  + \lambda_{\text{reward}} \mathcal{L}_{\text{reward}}
+  + \lambda_{\text{discount}} \mathcal{L}_{\text{discount}}.
+\end{equation}
+
+{其中，\(\mathcal{L}_{\text{ELBO}}\) 表示式~\eqref{eq:rssm-elbo} 定义的证据下界，因此在最小化总损失时取其负值。}
+
+\textbf{行为学习。} 从真实经验的某个状态 $h_t$ 出发，世界模型生成未来的潜在轨迹 $\{(h_t, z_t), (h_{t+1}, z_{t+1}), \ldots\}$，不与环境交互。Actor-Critic 在想象轨迹上通过价值估计进行学习，其目标是最大化累积奖励的期望：
+
+\begin{equation}
+  \label{eq:dreamer-imagination}
+  \max_{\psi}\ 
+  \mathbb{E}_{p_{\theta},\,\pi_{\psi}}
+  \left[ \sum_{\tau=t}^{t+H} V_{\lambda}(s_{\tau}) \right].
+\end{equation}
+
+DreamerV1 的 actor 最大化想象轨迹上的 $\lambda$-回报。连续控制时，动作由策略网络的输出和噪声共同生成，价值对动作的梯度沿 RSSM 的想象轨迹回传。离散动作使用直通梯度：前向仍按类别分布采样，反向把梯度传给动作概率。策略学习期间，想象轨迹上的动力学保持固定\cite{hafner2020dreamer}。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.5cm, minimum height=0.9cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[box] (env) at (0,0) {真实环境\\交互};
+    \node[box] (data) at (3.3,0) {经验数据\\$(o_t, a_t, r_t)$};
+    \node[box] (wm) at (6.6,0) {世界模型\\RSSM};
+    \draw[arrow] (env) -- (data);
+    \draw[arrow] (data) -- (wm);
+    \node[font=\footnotesize, above=0.1cm of env] {交互};
+
+    \node[box] (imag) at (3.3,-2.2) {想象轨迹\\$\{(h_t,z_t)\}$};
+    \node[box] (actor) at (6.6,-2.2) {Actor-Critic\\策略学习};
+    \node[box] (policy) at (9.9,-2.2) {策略\\$\pi_\psi(a|h,z)$};
+    \draw[arrow] (wm) -- (imag);
+    \draw[arrow] (imag) -- (actor);
+    \draw[arrow] (actor) -- (policy);
+    \node[font=\footnotesize, above=0.1cm of imag] {行为学习};
+    \node[font=\footnotesize, above=0.1cm of wm] {动力学学习};
+    \draw[arrow] (policy) -- ++(0,-1.3) -| node[below, font=\footnotesize, midway] {用当前策略与真实环境交互} (env);
+  \end{tikzpicture}}
+  \caption{Dreamer 的交错训练流程。动力学学习、行为学习和环境交互在同一循环中反复进行：世界模型在经验上更新，策略在想象轨迹上用 Actor-Critic 训练，当前策略再回到真实环境收集新数据。}
+  \label{fig:dreamer-training}
+\end{figure}
+
+DreamerV1 的“想象学习”机制具有两个关键优势。第一，\textbf{样本效率高}：策略在想象中训练，不需要与环境交互，因此大幅降低了真实环境交互成本。第二，价值梯度可以沿想象轨迹回传。连续控制时，动作由重参数化采样，价值对动作的梯度穿过 RSSM，回到 actor。策略学习期间，RSSM 的参数保持固定，仍由动力学学习中的重建和奖励预测来更新；会提前终止的任务还计入折扣预测。潜变量中与任务有关的信息，来自这些预测目标\cite{hafner2020dreamer}。
+
+\subsection{DreamerV2：离散潜变量}
+
+DreamerV1 使用连续高斯潜变量，通过重参数化技巧获取梯度。然而，Hafner 等人在实验中发现，分组分类变量在 Atari 游戏上表现更好\cite{hafner2021mastering}。
+
+DreamerV2 将潜状态从高斯分布替换为 32 组分类分布，每组有 32 个类别，总表示空间为 $32^{32}$。分类潜变量通过直通梯度估计器进行优化\cite{hafner2021mastering}。具体来说，对每组分类变量，先由 logits 计算 softmax 概率，再按该概率随机采样独热向量。前向传播保留该采样结果，反向传播通过类别概率及其 softmax 映射将梯度传回 logits；采样本身视为不可微：
+
+\begin{equation}
+  \label{eq:straight-through}
+  \begin{aligned}
+  p_t^{(g)} &= \operatorname{softmax}\left(\mathrm{logits}_t^{(g)}\right), \\
+  z_{t,\mathrm{hard}}^{(g)} &\sim \operatorname{OneHotCategorical}\left(p_t^{(g)}\right), \\
+  z_t^{(g)} &= z_{t,\mathrm{hard}}^{(g)} + p_t^{(g)} - \mathrm{sg}\left(p_t^{(g)}\right).
+  \end{aligned}
+\end{equation}
+
+其中，\(g=1,\ldots,32\) 为分类变量组的索引，\(\mathrm{sg}\) 表示停止梯度，各组 \(z_t^{(g)}\) 拼接构成完整潜状态。
+
+此外，DreamerV2 还引入了 KL 平衡技术（如第 4.2.2 节所述），取 $\alpha = 0.8$，使 80\% 的 KL 权重用于训练 prior 追赶 posterior，20\% 用于正则化 posterior。DreamerV2 的主实验结果取自 Atari 的 55 个游戏。训练预算为 2 亿环境步，动作重复为 4，并使用 sticky actions。按人类玩家分数归一化后，这 55 个游戏得分的中位数达到人类水平\cite{hafner2021mastering}。
+
+\begin{table}[htbp]
+  \caption{Dreamer 系列核心改进对比}
+  \label{tab:dreamer-evolution}
+  \centering
+  \small
+  \begin{tabular}{p{0.12\textwidth}p{0.16\textwidth}p{0.34\textwidth}p{0.18\textwidth}}
+  \toprule
+  \textbf{版本} & \textbf{潜变量类型} & \textbf{核心创新} & \textbf{代表环境} \\
+  \midrule
+  DreamerV1 & 连续高斯 & Actor-Critic 想象学习 + free nats & DMControl \\
+  DreamerV2 & 分组分类（32×32） & 离散潜变量、KL 平衡（α=0.8） & Atari 2600 \\
+  DreamerV3 & 分组分类 & symlog、two-hot、回报归一化 & 150+ 任务，8 个领域 \\
+  DreamerV4 & 连续表示 + flow & shortcut forcing、离线学习 & Minecraft \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{DreamerV3：跨领域统一}
+
+DreamerV3 的目标是用一套超参数在尽可能多的任务上取得强性能\cite{hafner2023mastering}。这一目标的动机在于：在 DreamerV1 和 DreamerV2 中，不同领域（如连续控制、Atari 游戏、DMLab）需要不同的超参数设置，这限制了世界模型的通用性。
+
+为此，Hafner 等人引入了一系列稳健训练技术：
+
+\begin{itemize}
+  \item \textbf{symlog 变换}：对奖励和价值进行对称对数变换 $\mathrm{symlog}(x) = \mathrm{sign}(x) \log(|x| + 1)$，压缩极端值的范围，使不同尺度的奖励可以统一处理；
+  \item \textbf{two-hot 分布回归}：用两热编码的分布回归替代直接回归，将连续的回归目标转化为分类分布，提高价值估计的稳定性；
+  \item \textbf{回报尺度归一化}：将回报除以当前估计的尺度，使不同任务的回报范围归一化，避免大回报任务主导训练；
+  \item \textbf{KL 平衡与 1 nat 截断}：动力学项权重 $\beta_{\mathrm{dyn}}=1$，表征项权重 $\beta_{\mathrm{rep}}=0.1$，两项都取 $\max(1,\mathrm{KL})$；
+  \item \textbf{稳健的初始化}：把奖励预测器、评论家和 two-hot 头的输出权重初始化为 0，避免开局出现幻觉奖励和价值；梯度稳定使用 Adaptive Gradient Clipping。
+\end{itemize}
+
+DreamerV3 在 8 个领域、150 多个任务上使用同一套超参数取得了强性能，覆盖了连续控制、Atari 游戏、DMLab、ProcGen 和 Minecraft 等任务\cite{hafner2023mastering}。尤其值得注意的是，在 Minecraft 中，DreamerV3 首次实现了从零开始（不依赖人类数据、不使用课程）学习获得钻石，训练使用 10 个随机种子，预算为 1 亿环境步。在这 1 亿步内，10 个种子都至少获得过一次钻石，对比方法的这一比例为 0。训练结束时，单个回合内获得钻石的比例约为 0.4\%。
+
+DreamerV3 的成功展示了世界模型在跨领域泛化方面的巨大潜力。其核心启示是：\textbf{通过稳健的训练技术和统一的表征设计，世界模型可以在不同领域中共享同一套架构和超参数}。这为后续 World Action Model 的统一架构设计提供了重要参考。
+
+\subsection{DreamerV4：可扩展的离线世界模型}
+
+DreamerV4（2025 年）是 Dreamer 系列的重大迭代，标志着世界模型从“需要在线交互”向“纯离线学习”的范式转变\cite{hafner2025dreamer}。DreamerV4 在训练时不与环境交互，只使用离线数据，就在 Minecraft 钻石任务上获得了钻石。论文将其报告为第一个仅凭离线数据完成该钻石任务的智能体。OpenAI 的 VPT 已用离线数据做过 Minecraft 控制。与 VPT 的离线智能体相比，DreamerV4 只用了约 \(1/100\) 的数据。
+
+\begin{definition}[DreamerV4 的架构] \label{def:dreamer4}
+DreamerV4 由两个核心组件构成\cite{hafner2025dreamer}：
+\begin{itemize}
+  \item \textbf{因果 Token 化器}：将每个视频帧压缩为连续表示。Token 化器由编码器和解码器组成，中间的潜在表示是连续的。编码器将潜在表示再经带 \(\tanh\) 的低维投影压缩，解码器再还原图像块。编码器和解码器都在时间上因果，因此可以按帧依次解码\cite{hafner2025dreamer}；
+  \item \textbf{交互式动力学模型}：接收当前表示和选定动作，预测下一个世界表示。动力学模型采用块因果 Transformer 架构，在动作、shortcut 噪声水平和步长的交错序列上进行操作。
+\end{itemize}
+\end{definition}
+
+DreamerV4 的核心技术创新包括\cite{hafner2025dreamer}：
+
+\textbf{Shortcut forcing 目标。} 标准扩散模型的去噪过程需要大量采样步骤（通常 64 步以上），导致推理速度慢。DreamerV4 引入了 shortcut forcing 目标，训练模型在预测未来帧时采取更大的步长，而不损失准确性。实验表明，shortcut forcing 允许模型仅用四个采样步骤即可生成准确的未来表示，\textbf{将 64 步去噪压缩到 4 步}，相比标准扩散模型减少了约 16 倍的采样步骤\cite{hafner2025dreamer}。这一技术使 DreamerV4 能够在单个 GPU 上实现实时交互式推理，保持至少每秒 20 帧的速度。
+
+\textbf{通用动作条件化。} DreamerV4 的主实验在视频和动作上预训练 Token 化器和动力学模型\cite{hafner2025dreamer}。动作条件化研究则在全部 2541 小时视频上联合训练，只为其中一部分视频提供动作。
+
+\textbf{跨空间和时间的因果注意力。} DreamerV4 在 Token 化器和动力学模型中均采用块因果 Transformer 架构，结合跨空间和时间的因果注意力以及专门的内存技术，使模型能够高效处理长序列\cite{hafner2025dreamer}。
+
+DreamerV4 在 Minecraft 钻石挑战中展示了其能力。该任务要求智能体从原始像素出发，选择超过 20,000 个鼠标和键盘操作的序列，这需要长时程规划和精细的物体交互建模\cite{hafner2025dreamer}。DreamerV4 是首个完全基于离线数据、训练阶段不与环境在线交互，只使用离线数据完成这一任务的智能体。与 OpenAI 的 VPT 离线智能体相比，DreamerV4 只用了约 \(1/100\) 的带动作标注数据，同时性能显著更优。
+
+\begin{note}
+DreamerV4 的离线学习范式对机器人等实际应用场景具有重要意义。在机器人控制中，通过与环境交互进行学习可能既不安全又低效，机器人的物理交互成本高，且失败可能导致设备损坏。DreamerV4 证明了智能体可以完全在“想象”中学习，这为将世界模型应用于安全关键的机器人场景开辟了新的可能性\cite{hafner2025dreamer}。
+\end{note}
+
+\begin{remark}
+DreamerV4 的离线范式并没有消除模型偏差，而是改变了它的形态。在线 Dreamer 中，模型利用表现为“策略在想象中利用模型误差，真实数据定期校正”；离线 DreamerV4 中，模型利用表现为“策略利用了离线数据的覆盖盲区”，因为没有任何在线交互可以校正。按第2.3.3节，这仍是模型利用差距 $\Delta_{\mathrm{exploit}}$，只是其来源从“在线模型误差”变为“离线数据分布偏移”。这是第13章“分布外崩坏”挑战在经典架构中的具体体现。
+\end{remark}
+
+
+\section{决策范式：在线规划、策略学习与混合规划}
+
+本节把 PlaNet 的在线规划、Dreamer 的策略学习、TD-MPC2 的混合规划放在同一框架下比较。RSSM 结构见第4.2.1节，PlaNet 的规划流程在本节展开。
+
+\subsection{PlaNet 的 CEM-MPC 规划}
+
+PlaNet 使用交叉熵方法（CEM）在潜在空间中进行模型预测控制（MPC）\cite{hafner2019planet}。在每个时间步 $t$，PlaNet 首先通过 RSSM 将观测 $o_t$ 编码为模型状态 $(h_t,z_t)$，然后在潜在空间中使用 CEM 优化动作序列：
+
+\begin{equation}
+  \label{eq:planet-cem}
+  a_{t:t+H-1}^*
+  = \arg\max_{a}
+  \sum_{\tau=t+1}^{t+H}
+  \hat r_\tau,
+\end{equation}
+
+其中 \(\hat r_\tau\) 是奖励模型根据 RSSM 预测出的状态 \((h_\tau,z_\tau)\) 给出的奖励。奖励只依赖潜在状态，因此规划可以一直在潜在空间里进行，不必把每一步都解码成图像。当前奖励 \(\hat r_t\) 由已经观测到的状态决定，与候选动作无关。对一条候选动作序列 \(a_{t:t+H-1}\)，RSSM 从当前状态向前滚动，得到未来状态，再把 \(\hat r_{t+1},\ldots,\hat r_{t+H}\) 加起来，作为这条序列的回报。CEM 留下回报较高的候选序列，用来更新下一轮的采样分布。优化结束后，PlaNet 只执行该序列的第一个动作，看到新的观测后再重新规划。
+
+\begin{definition}[交叉熵方法] \label{def:cem-ch4}
+交叉熵方法（Cross-Entropy Method, CEM）是一种基于采样的优化算法。给定目标函数 $f(x)$，CEM 维护一个关于 $x$ 的采样分布（通常为高斯分布），迭代地执行以下步骤：
+\begin{enumerate}
+  \item 从当前分布中采样 $N$ 个候选解；
+  \item 评估每个候选解的目标函数值；
+  \item 选择目标函数值最优的 $K$ 个“精英”解；
+  \item 用精英解更新采样分布的参数（均值和协方差）；
+  \item 重复步骤 1--4，直至收敛或达到最大迭代次数。
+\end{enumerate}
+CEM 的收敛性依赖于目标函数的性质，对于许多非凸、不可微的函数，CEM 仍然能够找到较好的解。其计算成本主要来自大量候选解的评估。
+\end{definition}
+
+CEM-MPC 的优势在于：不需要计算代价函数关于动作的梯度，适用于不可微或非凸的代价函数；通过重规划机制对模型误差和环境扰动具有鲁棒性\cite{hafner2019planet}。CEM-MPC 的缺点在于：每个时间步都需要求解优化问题，计算成本随规划时域和动作空间维度增长，在高维动作空间和长时域任务中变得不可接受。按第2.3.2节，规划时域 $H$ 越大，模型偏差被放大得越厉害，因此 CEM-MPC 的时域选择本身就是一个偏差-收益权衡。PlaNet 在 DMControl 像素任务上使用 $H=12$、$I=10$、$J=1000$、$K=100$ 的 CEM，目标是最大化预测奖励之和。
+
+\subsection{时序差分学习基础}
+
+在 Dreamer 的 Actor-Critic 以及 TD-MPC 的终端价值函数中，都使用了\textbf{时序差分（Temporal Difference, TD）学习}。TD 学习结合了动态规划（DP）的自举（Bootstrapping）和蒙特卡洛（MC）的无模型采样特性，是无模型强化学习的核心基石。
+
+\begin{definition}[TD(0) 更新]
+TD 学习通过当前的奖励和下一状态的估计价值来更新当前状态的价值：
+\begin{equation}
+  V(s_t) \leftarrow V(s_t) + \alpha \left[ r_t + \gamma V(s_{t+1}) - V(s_t) \right],
+\end{equation}
+其中 $\alpha$ 是学习率，$\gamma$ 是折扣因子。方括号内的部分被称为\textbf{TD 误差}（TD Error）：
+\begin{equation}
+  \delta_t = r_t + \gamma V(s_{t+1}) - V(s_t).
+\end{equation}
+\end{definition}
+
+TD 学习不需要等到回合结束就可以进行单步更新，这使得它非常适合在线学习。在世界模型中，这种思想被进一步放大：$s_{t+1}$ 并不是真实的环境状态，而是模型预测的潜在状态 $\hat{z}_{t+1}$，$r_t$ 也是模型预测的奖励。通过在潜在空间中展开 TD 更新，智能体可以在“想象”中高效地学习价值函数。但同样地，模型偏差会通过 TD 更新被策略利用，这是 TD-MPC 使用短时域与终端价值函数的原因之一。
+
+\subsection{TD-MPC 与 TD-MPC2：时序差分学习与 MPC 的结合}
+
+TD-MPC 将无模型强化学习中的时序差分（TD）学习与基于模型的 MPC 规划相结合\cite{hansen2022tdmpc}。TD-MPC 的核心组件包括：
+
+\begin{itemize}
+  \item \textbf{任务导向的潜在动力学模型（TOLD）}：学习一个紧凑的潜在表示，使得在该表示空间中进行规划能够有效完成任务；
+  \item \textbf{终端价值函数}：通过 TD 学习训练一个价值函数，用于估计 MPC 规划时域末端的长期回报；
+  \item \textbf{MPC 规划器}：在短时域上进行轨迹优化，利用终端价值函数近似时域外的长期回报。
+\end{itemize}
+
+TD-MPC 的训练目标同时包含奖励预测、价值估计和潜态一致性：
+
+\begin{equation}
+  \label{eq:tdmpc-loss}
+  \mathcal{L}_{\text{TD-MPC}}
+  = \mathcal{L}_{\text{reward}} + \lambda_Q \, \mathcal{L}_{Q} + \lambda_z \, \mathcal{L}_{\text{consistency}},
+\end{equation}
+
+其中 $\mathcal{L}_{\text{reward}}$ 为奖励预测误差，$\mathcal{L}_{Q}$ 为时序差分价值估计误差，$\mathcal{L}_{\text{consistency}}$ 为潜态一致性误差。TD-MPC 的关键创新在于：\textbf{用 TD 学习训练一个终端价值函数，将 MPC 的规划时域与长期回报估计解耦}。MPC 只需要在短时域（如 5 步）上进行规划，终端价值函数负责估计时域外的长期回报。
+
+TD-MPC2 是 TD-MPC 的重大升级，旨在将基于模型的 RL 扩展到通用具身智能体的学习\cite{hansen2024tdmpc2}。TD-MPC2 在 \textbf{104 个在线 RL 任务}上显著优于基线方法，且使用单一超参数集。更重要的是，TD-MPC2 展示了智能体能力随模型和数据规模的增长：研究者成功训练了一个 317M 参数的智能体，能够执行跨多个任务域、具身形态和动作空间的 \textbf{80 个任务}。需要区分的是：104 是评估任务数，80 是单个 317M 智能体实际训练和执行的任务数。
+
+TD-MPC2 相比 TD-MPC 的关键改进包括\cite{hansen2024tdmpc2}：
+\begin{itemize}
+  \item \textbf{稳健性、规模与多任务}：无解码器的隐式世界模型是 TD-MPC 已有的设计。TD-MPC2 在此基础上提高训练稳健性，并扩大模型和任务规模；
+  \item \textbf{可扩展性设计}：通过模型大小、数据规模和任务多样性的联合缩放，TD-MPC2 展示了持续的性能提升；
+  \item \textbf{稳健性改进}：解决了 TD-MPC 中梯度爆炸导致的训练发散问题，使训练更加稳定。
+\end{itemize}
+
+TD-MPC2 的隐式世界模型不重建观测。它在本章出现，是为了把在线规划、策略学习和混合规划放在同一条决策谱系里对照。
+
+\subsection{决策范式对比}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.2cm, minimum height=0.9cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[font=\bfseries] at (0,2.5) {PlaNet};
+    \node[box] (p1) at (0,1.5) {观测 $o_t$};
+    \node[box] (p2) at (0,0) {RSSM 编码};
+    \node[box] (p3) at (0,-1.5) {CEM-MPC\\在线规划};
+    \node[box] (p4) at (0,-3) {执行动作};
+    \draw[arrow] (p1) -- (p2);
+    \draw[arrow] (p2) -- (p3);
+    \draw[arrow] (p3) -- (p4);
+
+    \node[font=\bfseries] at (5,2.5) {Dreamer};
+    \node[box] (d1) at (5,1.5) {观测 $o_t$};
+    \node[box] (d2) at (5,0) {世界模型};
+    \node[box] (d3) at (5,-1.5) {想象轨迹\\训练 Actor-Critic};
+    \node[box] (d4) at (5,-3) {策略网络\\前向推理};
+    \draw[arrow] (d1) -- (d2);
+    \draw[arrow] (d2) -- (d3);
+    \draw[arrow] (d3) -- (d4);
+
+    \node[font=\bfseries] at (10,2.5) {TD-MPC2};
+    \node[box] (t1) at (10,1.5) {观测 $o_t$};
+    \node[box] (t2) at (10,0) {隐式世界模型\\（无解码器）};
+    \node[box] (t3) at (10,-1.5) {TD 价值 +\\短时域 MPC};
+    \node[box] (t4) at (10,-3) {执行动作};
+    \draw[arrow] (t1) -- (t2);
+    \draw[arrow] (t2) -- (t3);
+    \draw[arrow] (t3) -- (t4);
+  \end{tikzpicture}}
+  \caption{PlaNet、Dreamer 和 TD-MPC2 三种决策范式的流程对比。PlaNet 使用纯在线规划，Dreamer 使用纯策略学习，TD-MPC2 将 TD 学习与短期 MPC 结合并支持大规模多任务学习。无解码器的隐式世界模型是 TD-MPC 与 TD-MPC2 的共同设计。}
+  \label{fig:decision-paradigms}
+\end{figure}
+
+\begin{table}[htbp]
+  \caption{世界模型决策范式对比}
+  \label{tab:decision-paradigms-ch4}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.18\textwidth}p{0.26\textwidth}p{0.20\textwidth}}
+  \toprule
+  \textbf{决策范式} & \textbf{代表方法} & \textbf{核心机制} & \textbf{适用场景} \\
+  \midrule
+  在线规划 & PlaNet & 每步 CEM-MPC 优化 & 低维动作空间、短时域 \\
+  策略学习 & DreamerV1/V2/V3 & 想象轨迹训练 Actor-Critic & 高维动作空间、实时控制 \\
+  离线策略学习 & DreamerV4 & shortcut forcing + 离线想象 & \textbf{纯离线数据、安全关键场景} \\
+  混合范式 & TD-MPC2 & TD 学习 + MPC + 可扩展隐式 WM & 多任务、通用具身智能 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{remark}
+PlaNet、Dreamer 和 TD-MPC2 代表了世界模型决策范式的三种不同选择。PlaNet 使用纯在线规划，计算成本最高但不需要训练策略网络；Dreamer 使用纯策略学习，决策时计算成本最低但需要精心设计想象过程；TD-MPC2 将二者结合，用 TD 学习提供终端价值估计，用 MPC 处理短期规划，并通过隐式世界模型和可扩展设计实现了多任务通用性\cite{hansen2024tdmpc2}。从模型偏差视角看，PlaNet 用短时域 MPC 重规划控制误差放大；Dreamer 用短想象时域与真实数据校正控制模型利用；TD-MPC2 用终端价值函数把长时回报估计从模型中解耦，降低了对长时 rollout 的依赖。
+\end{remark}
+
+
+\section{结构化扩展：对象中心与层次化世界模型}
+
+经典潜在状态世界模型（如 RSSM 和 Dreamer）使用全局潜在向量来表示整个场景的状态。这一“全局表征”虽然简洁高效，但在需要对象级推理和组合泛化的任务中存在明显局限。本节介绍对象中心世界模型、时间抽象与层次化世界模型，以及其他扩展方向。更细的 3D/4D 对象表示和机器人应用分别在第 8、10章展开。本节讨论与潜在状态模型直接相关的结构动机和代表工作。
+
+\subsection{对象中心世界模型}
+
+对象中心世界模型（Object-Centric World Models, OCWMs）通过将场景分解为一组可组合的对象槽（object slots）或粒子（particles），在对象级别建模动力学，从而提升了表征的可解释性和组合泛化能力。
+
+\begin{definition}[对象中心世界模型] \label{def:ocwm}
+对象中心世界模型将场景状态表示为一组对象槽 $\{s_t^1, s_t^2, \ldots, s_t^M\}$ 或粒子集合，其中每个单元编码一个对象的位置、外观和动态属性。与全局潜在向量不同，对象槽/粒子具有置换不变性，且每个单元可以独立参与动力学预测。这种结构化表征使世界模型能够在对象级别进行推理和规划，并支持对未见过的对象组合的泛化。
+\end{definition}
+
+\textbf{SlotFormer} 是对象中心世界模型的代表性工作之一\cite{slotformer2022}。该方法提出了一个基于 Transformer 的自回归模型，利用对象中心表示来实现一致的长时动力学建模。SlotFormer 的核心设计包括两个阶段：第一阶段使用预训练的槽注意力（Slot Attention）模块将视频帧编码为一组对象槽；第二阶段使用一个因果 Transformer 在槽序列上进行自回归预测，学习槽之间的时空交互关系。SlotFormer 的关键创新在于：\textbf{它直接在全景对象槽上建模时空交互，而不是在像素空间中进行预测}。但 SlotFormer 的局限也很明显：它依赖两阶段训练，且可能存在分解不一致、预测模糊等问题。
+
+\textbf{Latent Particle World Models}（LPWM）\cite{daniel2026lpwm} 是首个能扩展到真实世界多物体数据集的自监督对象中心世界模型。LPWM 的核心创新是为每个粒子学习独立的潜在动作分布（per-particle latent actions），通过因果时空 Transformer 并行编码所有帧，支持动作、语言、图像目标等多种条件生成。在 OGBench 的 task3 上，LPWM 达到了 89\% 的模仿学习成功率；五个任务合在一起约为 40\%。
+
+\textbf{OC-STORM}（Object-Centric STORM）\cite{oc-storm2025} 提出了一种对象中心的基于模型的 RL 框架，通过预训练的视频目标分割网络（论文选用 Cutie）从观测中提取对象级表示，将场景分解为关键决策相关的对象；在对象级表示上学习世界模型，显著提升了在视觉复杂环境中的样本效率。
+
+\begin{remark}
+对象中心世界模型与全局世界模型并非互斥。许多现代方法将二者结合：使用全局潜在向量维护环境的整体上下文，同时使用对象槽表示关键对象的精细状态。从模型偏差视角看，对象槽通过显式分解降低了 \(I(X;Z)\) 的容量，可能缓解全局潜态对背景纹理的过拟合，但也引入新的偏差：分割错误会直接传播为动力学错误。
+\end{remark}
+
+\subsection{时间抽象与层次化世界模型}
+
+经典世界模型（如 Dreamer）通常在一个固定的时间步长（如每帧或每 0.02 秒）上进行预测和规划。但在现实任务（如做饭、长距离导航）中，人类并不会每走一步就重新思考一次全局路线，而是“高层定计划，底层做微操”。为了让智能体也能具备这种多时间尺度的决策能力，研究者提出了时间抽象与层次化世界模型。
+
+在长时程任务中靠人工去划分“宏观步骤”和“微观动作”，成本极高且难以泛化。THICK（Temporal Hierarchies from Invariant Context Kernels）\cite{thick2024} 的巧妙之处在于，它能让模型自监督地“长出”时间层级。具体而言，THICK 首先将环境动态离散化为跳跃的状态转移。随后，它引入了“不变上下文核”（Invariant Context Kernels）：这就好比在快速变化的场景中寻找那些“在较长时间内相对稳定”的锚点特征（比如房间的整体布局）。以这些稳定特征为基准，模型能够完全自监督地构建出一棵时间抽象树，高层负责预测宏观趋势，底层负责处理局部细节，彻底摆脱了对特定任务奖励信号的依赖。
+
+除了在时间尺度上做抽象，另一条思路是直接升级负责记忆的“大脑硬件”，用注意力机制突破长序列记忆瓶颈。原版 Dreamer 依赖循环神经网络（RNN/GRU）来递推历史状态，但面对成百上千步的长时任务时，RNN 很容易“遗忘”。TransDreamer \cite{chen2022transdreamer} 将 Transformer 架构引入 Dreamer 框架（称为 TSSM），用自注意力机制替代了 RNN。由于 Transformer 可以直接跨越时间去关注很久之前的某帧关键画面，而不用像 RNN 那样一步步传递，因此它在捕捉复杂的长时依赖上优势明显。后续的 TransDreamerV3（Dongare 等，2025）\cite{chen2024transdreamerv3} 进一步整合了 DreamerV3 的稳定训练技巧，使得基于 Transformer 的世界模型在长序列决策中更加鲁棒。
+
+\begin{note}
+时间抽象与层次化世界模型的核心挑战在于：如何自动发现有意义的时间抽象单元，使其既符合环境的动态特性，又对下游任务有用。THICK 通过不变上下文核提供了一种自监督的解决方案，但在更复杂的真实世界任务中，时间抽象的自动发现仍然是一个开放问题。
+\end{note}
+
+\subsection{其他扩展方向}
+
+除对象中心与时间抽象外，经典潜在状态世界模型在连续控制、离线学习和泛化能力等方面还有大量扩展。下表列出代表性方向与代表工作。
+
+\begin{table}[htbp]
+  \caption{经典潜在状态世界模型的代表性扩展方向}
+  \label{tab:mbrl-extension}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.20\textwidth}p{0.36\textwidth}p{0.10\textwidth}}
+  \toprule
+  \textbf{方向} & \textbf{代表方法} & \textbf{核心创新} & \textbf{年份} \\
+  \midrule
+  连续控制 & MoSim\cite{hao2025mosim} & 神经运动模拟器，预测具身系统未来物理状态 & 2025 \\
+  连续控制 & DyMoDreamer\cite{zhang2025dymodreamer} & 动态调制世界模型，增强环境动态适应能力 & 2025 \\
+  连续控制 & JEDI\cite{lim2026jedi} & 联合嵌入扩散世界模型，用于在线 MBRL & 2026 \\
+  连续控制 & HarmonyDream\cite{ma2024harmonydream} & 任务协调机制，平衡观测建模与奖励建模 & 2024 \\
+  连续控制 & Hieros\cite{mattes2024hieros} & 结构化状态空间序列上的层次化想象 & 2024 \\
+  离线泛化 & CoWorld\cite{wang2024coworld} & 协作世界模型，用在线源域约束离线视觉策略 & 2023/2024 \\
+  在线联合训练 & Policy and World Modeling Co-Training\cite{paw2026} & 在线语言智能体的策略与世界模型联合训练 & 2026 \\
+  离线泛化 & DMWM\cite{wang2025dmwm} & 双心智世界模型，快速想象 + 逻辑推理 & 2025 \\
+  离线泛化 & JOWA\cite{cheng2024jowa} & 联合优化世界-动作模型预训练 & 2025 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{note}
+上表中的工作代表了经典潜在状态世界模型在 2023-2026 年间的多样化扩展。它们共同的主题是：如何让世界模型更高效、更稳健、更通用。这些工作的详细讨论超出本章范围，读者可根据兴趣查阅原文。第 13章将从评测与部署的角度进一步讨论这些工作的定位与影响。
+\end{note}
+
+
+\section{经典架构的评测协议、局限性与演进方向}
+
+\subsection{评测协议与代表性任务}
+
+经典潜在状态世界模型的验证主要集中在四类环境：连续控制、Atari 游戏、部分可观测导航和开放世界任务。下表给出代表性评测协议。
+
+\begin{table}[htbp]
+  \caption{经典潜在状态世界模型的代表性评测协议}
+  \label{tab:classic-eval-protocols}
+  \centering
+  \small
+  \begin{tabular}{p{0.14\textwidth}p{0.20\textwidth}p{0.26\textwidth}p{0.20\textwidth}}
+  \toprule
+  \textbf{评测场景} & \textbf{代表任务} & \textbf{核心指标} & \textbf{代表模型} \\
+  \midrule
+  DMControl & 连续控制 & episode return、样本效率 & DreamerV1/V2 \\
+  Atari 100k & 离散控制 & human-normalized score、IQM & DreamerV3 \\
+  DMLab & 部分可观测导航 & 任务成功率、探索覆盖率 & DreamerV3 \\
+  Minecraft & 开放世界 & 钻石获取率、长时程完成率 & DreamerV3/V4 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+需要强调：这些评测协议各有侧重。DMControl 关注连续控制中的样本效率；Atari 100k 关注在仅 10 万步交互下的学习能力；DMLab 关注部分可观测条件下的记忆与探索；Minecraft 关注开放世界中的长时程规划。读者在比较不同模型时，应先确认它们是否在同一协议、同一预算下评测。
+
+\subsection{表征质量与重建瓶颈}
+
+经典潜在状态世界模型（包括 VAE+MDN-RNN 和 RSSM）的一个核心假设是：通过重建观测来学习潜在表征。然而，这一假设存在一个问题：\textbf{重建目标可能浪费表征容量}。潜在状态需要编码足够的信息来重建观测的每一个像素，包括纹理、光照、阴影等对决策无关的视觉细节。这导致潜在空间“过拟合”于像素级信息，而忽略了对预测和决策真正重要的高层语义结构。
+
+RSSM 的长期记忆还受循环状态容量限制。RSSM 通过 GRU 维护确定性循环状态 $h_t$，但 GRU 的容量有限，在长序列中容易丢失早期信息。长程记忆不足需靠更大容量、记忆机制或第7章的序列模型缓解；KL 平衡解决的是另一类训练问题。
+
+\subsection{动作条件化的困难}
+
+DreamerV4 强调，复杂环境中物体交互仍是动作条件预测的难点。这一困难源于两个方面。
+
+第一，\textbf{动作条件化要求因果理解}。世界模型需要理解动作与状态变化之间的因果关系，而不仅仅是学习状态序列的统计模式。在复杂环境中，物体之间的交互往往是高度非线性的，简单的 RNN 或 CNN 架构难以捕捉这种非线性关系。这正是第2.7节“动作是干预而非观测”在经典架构中的体现。
+
+第二，\textbf{动作标注数据稀缺}。动作条件化训练需要带动作标注的数据，而这类数据的采集成本远高于无标注视频。DreamerV4 的动作条件化研究在全部 2541 小时视频上联合训练，只为其中一部分视频提供动作，从而部分缓解了这一问题。
+
+\begin{note}
+动作条件化的困难可以用一个类比来理解：假设你观看一段烹饪视频，你可以预测“把盐撒入锅中”之后会发生什么，但你很难预测“如果我以特定的手势和速度撒盐”会发生什么。前者只需要理解事件的统计规律，后者需要理解动作参数与物理后果之间的因果关系。世界模型面临的是后者。
+\end{note}
+
+\subsection{决策效率与规划复杂度}
+
+CEM-MPC 的在线规划在每个时间步都需要求解优化问题，计算成本随规划时域和动作空间维度增长。在高维动作空间（如机器人操作中的 7 自由度机械臂）和长时域任务中，CEM-MPC 的计算成本变得不可接受。
+
+策略学习方法（如 Dreamer）虽然在决策时计算成本低，但想象轨迹的质量直接依赖于世界模型的预测精度。如果世界模型在长时域上预测误差累积，策略学习的效果会显著下降。DreamerV4 通过 shortcut forcing 目标缓解了这一问题，使世界模型能够在单 GPU 上实时生成准确的未来表示\cite{hafner2025dreamer}，但误差累积的根本问题仍然存在。按第2.3节，这是多步误差增长率 $\rho(H)$ 与模型利用差距 $\Delta_{\mathrm{exploit}}$ 在工程上的直接体现。
+
+\subsection{演进方向}
+
+经典潜在状态世界模型的局限性催生了多个演进方向：
+
+\begin{itemize}
+  \item \textbf{从重建到预测}：JEPA 范式用潜在空间预测替代像素重建，通过学习抽象表征来捕捉高层语义结构\cite{lecun2022path}。这一方向将在第6章详细讨论；
+  \item \textbf{从循环到状态空间}：Mamba 等状态空间模型用选择性机制替代 RNN 的循环更新，在长序列建模上具有线性复杂度和更好的长期依赖捕捉能力。这一方向将在第7章详细讨论；
+  \item \textbf{从在线到离线}：DreamerV4 证明了纯离线学习的可行性，为世界模型在安全关键场景中的应用开辟了新路径\cite{hafner2025dreamer}；
+  \item \textbf{从全局到对象中心}：对象中心世界模型（如 SlotFormer\cite{slotformer2022}、LPWM\cite{daniel2026lpwm}、OC-STORM\cite{oc-storm2025}）通过将场景分解为对象槽，在对象级别建模动力学，提升了表征的可解释性和组合泛化能力，对象级几何在第8章展开，机器人应用在第10章展开；
+  \item \textbf{从单尺度到多尺度}：THICK\cite{thick2024} 和 TransDreamer\cite{chen2022transdreamer} 等工作通过时间抽象和 Transformer 架构，使世界模型能够在多个时间尺度上进行预测和规划；
+  \item \textbf{从专家到通用}：DreamerV3 和 TD-MPC2 展示了跨领域统一的潜力，但不同领域的表征差异仍然显著。World Action Model 通过统一世界建模与动作生成，迈向通用世界模型。这一方向将在第10章详细讨论；
+  \item \textbf{从视觉到多模态}：经典世界模型主要处理视觉观测，而真实世界涉及视觉、听觉、触觉等多种模态。多模态世界模型将整合不同模态的信息，构建更全面的环境理解。
+\end{itemize}
+
+
+% ============================================================
+\section{本章小结}
+\label{sec:summary-ch4}
+% ============================================================
+
+本章系统介绍了经典潜在状态世界模型的设计原理与演进脉络。第4.1节介绍了 Ha \& Schmidhuber 的 V-M-C 架构，将视觉控制问题拆解为感知压缩、动态预测和动作选择三个模块，其中 CarRacing 的控制器在真实环境中训练，VizDoom Take Cover 在梦境中训练后再迁回真实环境。第4.2节介绍了循环状态空间模型 RSSM，通过确定性路径和随机性路径的融合，解决了确定性 RNN 在随机环境中的表征局限，并讨论了 latent overshooting、KL 平衡（α=0.8）、free bits、后验坍塌和模型利用等训练稳定性问题。第4.3节介绍了 Dreamer 系列的四代演进，从连续高斯潜变量到离散分类潜变量，从单领域训练到跨领域统一，再到 DreamerV4 的纯离线学习与实时推理。第4.4节统一比较了世界模型的决策范式：PlaNet 的 CEM-MPC 在线规划、Dreamer 的策略学习、TD-MPC/TD-MPC2 的时序差分学习与 MPC 结合。第4.5节介绍了对象中心世界模型（SlotFormer、LPWM、OC-STORM）、层次化世界模型（THICK、TransDreamer）以及其他连续控制与离线泛化方向的代表性工作。第4.6节给出了代表性评测协议，并分析了经典架构的局限性，包括表征质量的重建瓶颈、动作条件化的困难、决策效率的规划复杂度，并指出了从重建到预测、从循环到状态空间、从在线到离线、从全局到对象中心、从单尺度到多尺度、从专家到通用等演进方向。
+
+按第2章的主线，本章的三个核心失败模式，即后验坍塌、KL 失衡和模型利用，分别是模型偏差在表征层面、训练层面、决策层面的具体形态。后验坍塌让潜态丢失观测信息；KL 失衡让先验与后验更新失衡；模型利用让策略主动寻找模型误差。三者的诊断指标分别是潜态线性探测与重建误差、KL 两项比值与梯度范数、想象/真实成功率落差。第13章将把这些指标统一到部署监控信号中。
+
+经典潜在状态世界模型与后续章节的架构形成并列关系：第5章的视频生成世界模型在像素/Token 空间直接生成未来观测，第6章的 JEPA 在抽象表征空间中预测未来，第7章的 SSM 在长序列建模上具有线性复杂度，第8章的 3D/4D 世界模型在三维几何空间中建模。这五类架构各有优劣，共同构成世界模型的核心表示与建模谱系。
+
+\textbf{本章遗留问题与第5章任务。} 本章反复出现“重建瓶颈”“动作条件化困难”“长时滚动发散”，但只在潜态框架内讨论。第5章将转向生成式世界模型，回答三个问题：如果不在潜态空间重建，而在像素/Token 空间直接生成，会带来什么收益与代价？生成式模型的“动作接口”为什么弱于经典架构？视觉质量与决策效用为何在生成式路线中出现更大的感知-功能差距？读者应带着本章的失败模式表阅读第5章，观察哪些失败模式在生成式路线中被缓解、哪些被放大。
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 请画出 Ha \& Schmidhuber 世界模型的完整架构图，并说明 V、M、C 三个模块各自的功能和数据流向。控制器为什么用 CMA-ES 而不是策略梯度？
+  \item[\textbf{[基础]}] 为什么 MDN-RNN 采用混合高斯分布作为输出，而不是直接预测确定性的下一时刻潜在状态？请从多模态预测的角度分析。
+  \item[\textbf{[基础]}] RSSM 中确定性路径和随机性路径分别承担什么功能？如果去掉其中一条路径，会有什么影响？
+  \item[\textbf{[基础]}] 请推导 RSSM 的 ELBO，并解释 KL 平衡技术如何缓解后验坍塌问题。KL 平衡与 free bits 有什么区别？DreamerV2 中 α=0.8 表示什么？
+  \item[\textbf{[基础]}] 请比较 DreamerV1、V2、V3 在潜变量类型和训练策略上的差异，并分析 DreamerV3 如何实现跨领域统一。
+  \item[\textbf{[基础]}] DreamerV4 的 shortcut forcing 目标如何实现实时推理？它把多少步去噪压缩到了多少步？
+  \item[\textbf{[基础]}] 请比较 PlaNet 的 CEM-MPC、Dreamer 的策略学习和 TD-MPC2 的混合范式，分析各自的优缺点和适用场景。TD-MPC2 的 104 个评估任务与 80 个训练任务有何区别？
+  \item[\textbf{[基础]}] TD-MPC2 的隐式世界模型（无解码器）与 RSSM 的重建式世界模型有何本质区别？
+  \item[\textbf{[基础]}] 对象中心世界模型与全局潜在世界模型的核心区别是什么？SlotFormer 的两阶段训练有什么局限？LPWM 如何解决这些问题？
+  \item[\textbf{[基础]}] 请解释 THICK 如何从离散潜在动力学中学习自适应时间抽象，并分析时间抽象对长期规划的意义。
+  \item[\textbf{[基础]}] 经典世界模型架构面临的核心瓶颈是什么？动作条件化的困难表现在哪些方面？
+  \item[\textbf{[基础]}] 请列举经典潜在状态世界模型的演进方向，并说明每个方向对应的代表性工作。
+  \item[\textbf{[基础]}] 请用本章的评测协议表，说明 DMControl、Atari 100k、DMLab 和 Minecraft 分别侧重评估世界模型的哪些能力。
+  \item[\textbf{[思辨]}] 请说明后验坍塌、KL 失衡、模型利用分别对应第2.3节模型偏差的哪一个层面，并给出各自的诊断指标。
+  \item[\textbf{[思辨]}] 在“梦境”中学习策略的范式有哪些潜在风险？如果世界模型存在系统性偏差，对策略学习会产生什么影响？请结合第2.3.3节的模型利用差距分析。
+  \item[\textbf{[思辨]}] DreamerV4 的离线范式为什么没有消除模型偏差，而是改变了它的形态？请从“在线校正”与“离线覆盖盲区”两个角度分析。
+  \item[\textbf{[实现]}] 在本章世界模型上，用 CEM 规划到目标状态，比较“模型内成功率”与“真实环境成功率”。改变规划时域 $H\in\{5,15,30\}$，观察模型利用差距如何随 $H$ 变化。
+  \item[\textbf{[思辨]}] 请选择本章一个具体架构（V-M-C、RSSM、DreamerV4 或 TD-MPC2），判断它在表~\ref{tab:wm-tradeoffs-ch1} 的哪几组 trade-off 上选择了哪一侧，并说明这些选择如何影响它的失败模式。
+\end{problemset}
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}

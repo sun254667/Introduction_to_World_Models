@@ -1,0 +1,1279 @@
+% 第10章
+% 由 main.tex 引入。请勿在此文件中写 \documentclass 或 \begin{document}。
+
+\chapter{具身基础模型}
+\label{ch:embodied-foundation}
+\begin{refsection}
+
+\begin{introduction}
+  \item 具身系统的基本概念：分层组成、动作空间、本体感受与数据来源
+  \item 具身智能中世界模型的三种角色：数据合成引擎、环境代理与机器人大脑
+  \item 世界模型与策略的架构融合范式：模块化、顺序与统一架构
+  \item 视觉-语言-动作模型（VLA）的系列演进：RT 系列、OpenVLA/Octo、$\pi$ 系列、GR00T 系列
+  \item 世界-动作模型（WAM）的定义、架构分类与前沿进展
+  \item 具身世界模型的训练范式、评测接口与安全可信基准
+  \item 前沿挑战与开放问题
+  \item 本章小结
+\end{introduction}
+
+\noindent\textbf{学习目标。} 学完本章后，读者应能够：
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \setlength{\parsep}{0pt}
+  \setlength{\topsep}{3pt}
+  \setlength{\leftmargin}{1.5em}
+  \item \textbf{概念基础}：说明具身系统的分层组成、动作空间与本体感受，理解这些概念如何约束 VLA 与 WAM 的架构设计；
+  \item \textbf{模型谱系}：梳理 VLA 的系列演进与 WAM 的架构分类，能用“架构耦合 $\times$ 预测粒度”二维框架定位一项具身基础模型工作；
+  \item \textbf{前沿趋势}：理解从 VLA 到 WAM 的范式切换动机，掌握以 DreamZero、Fast-WAM 为代表的“训练时联合、推理时解耦”等前沿设计逻辑；
+  \item \textbf{训练与评测}：掌握具身世界模型的三阶段训练流水线，理解“视觉质量不等于任务成功率”“预测得准不等于决策得好”在闭环评测与安全基准中的具体体现；
+  \item \textbf{偏差与诊断}：说明“动作-观测错位”与“物理因果幻觉”如何体现具身世界模型的偏差，并能给出诊断指标。
+\end{itemize}
+
+\vspace{0.5\baselineskip}
+第3章讨论了观测如何进入模型。第4章至第8章分别介绍了世界模型的五类架构范式：以 RSSM 和 Dreamer 为代表的潜在状态世界模型，以 Sora 和 Genie 为代表的视频生成世界模型，以 JEPA 为代表的表征预测世界模型，以 Mamba 和 RWKV 为代表的状态空间世界模型，以及以 NeRF、3DGS 和占据预测为代表的 3D/4D 几何世界模型。第9章进一步讨论代码世界模型，把选定的演化规则交给可执行程序。这些架构的核心目标是在不同空间中学习或执行环境的动态规律，为智能体的决策提供前瞻性信息。
+
+具身智能（Embodied Intelligence）是世界模型最重要的应用领域之一。具身智能强调智能体通过与物理环境的实时交互来获取知识和完成任务，这要求智能体不仅能够感知当前状态，还必须具备预测未来状态、规划动作序列的能力。然而，传统的具身智能系统主要依赖``感知---行动''的反应式回路，缺乏对未来的预测能力，面临两大瓶颈\cite{li2025embodiedsurvey}：
+
+\begin{itemize}
+  \item \textbf{缺乏前瞻性}：无法预测未来状态，难以处理长程规划任务。例如，机器人无法在开始执行动作前评估``如果我这样抓取，物体会不会滑落''；
+  \item \textbf{泛化性差}：难以适应未见过的环境或任务配置。例如，在实验室训练好的抓取策略，无法直接迁移到厨房场景中。
+\end{itemize}
+
+世界模型的引入为突破这些瓶颈提供了关键路径\cite{li2025embodiedsurvey}。与反应式策略不同，世界模型能够使智能体在``内部''模拟未来，评估不同动作的后果，从而支持长程规划和泛化决策。直观地说，世界模型在具身系统中可以扮演三种角色：像``导航 App''一样离线提供丰富的场景样本（数据合成引擎），像``驾校模拟器''一样提供安全廉价的训练与评估环境（环境代理），以及像``大脑-小脑''协同系统一样实时进行状态推理和动作生成（机器人大脑）。
+
+\begin{tcolorbox}[
+  colback=structurecolor!5,
+  colframe=structurecolor!80!black,
+  coltitle=white,
+  title={\textbf{本章导读：从视觉-语言-动作到世界-动作模型}},
+  fonttitle=\small,
+  arc=2mm,
+  boxrule=0.8pt,
+  left=4mm, right=4mm, top=2mm, bottom=2mm
+]
+本章沿“基础概念—角色定位—架构融合—VLA 系列—WAM 范式—训练评测—开放挑战”展开。第10.1节给出具身系统的五个最小必要概念。第10.2节讨论世界模型承担的数据合成引擎、环境代理与机器人大脑三种角色。第10.3节从架构集成视角介绍模块化、顺序与统一三种融合范式。第10.4节系统梳理 VLA 的系列演进与双系统架构，并讨论 2025---2026 年的工程深化。第10.5节全面剖析 WAM 的正式定义、Cascaded/Joint 分类与预测粒度轴，并穿插讨论 DreamZero、X-WAM、Fast-WAM 等前沿代表模型的设计逻辑。第10.6节讨论具身世界模型的训练数据生态、损失函数、闭环评测与安全基准。第10.7节总结前沿挑战与开放问题。第10.8节为本章小结。本章的核心判断是：VLA 与 WAM 的边界不在“有无预测”，而在“预测以何种形式、何种粒度参与决策”；具身基础模型的设计空间至少包含架构耦合和预测粒度两个维度。
+\end{tcolorbox}
+
+\textbf{本章定位与主线。} 按第1章的界定，本章讨论的是将前几章的感知与预测能力直接转化为\textbf{物理闭环动作}的阶段。无论是 VLA 还是 WAM，它们都必须面对本体感受延迟、物理接触的非线性，以及真实世界不可逆的试错成本。按第2章的主线，具身模型的模型偏差有一种特有形态：\textbf{动作-观测错位（Action-Observation Misalignment）}。模型可以把未来画面和几何预测得很准，但动作在真实系统中执行后，由于动力学差异、执行器死区或接触力突变，物理世界进入了不同状态。此外，还有\textbf{物理因果幻觉}（如认为抓取在任何材质上都能成功）。本章将在 10.4、10.5、10.7 节反复呼应这一主线。
+
+
+\section{具身系统的基本概念}
+
+在讨论世界模型如何嵌入具身智能之前，需要先厘清具身系统本身的基本概念。本节给出五个最小必要的概念：具身的定义与核心特征、具身系统的分层组成、动作空间与本体感受、数据来源与学习范式，以及具身形态的多样性。读者若已熟悉机器人学基础，可跳过本节，直接进入第~10.2 节。
+
+\subsection{具身的定义与核心特征}
+
+\begin{definition}[具身智能] \label{def:embodied-intelligence}
+具身智能（Embodied Intelligence）是指智能体通过\textbf{物理身体}与环境进行实时交互，并在交互中学习、决策和适应的智能形态。与纯软件 AI（如语言模型、图像分类器）不同，具身智能体的输出不是文本或标签，而是\textbf{改变物理世界的动作}；其输入也不是静态数据集，而是由自身传感器在交互中产生的观测流。
+\end{definition}
+
+这一理解的思想根源可以追溯到具身认知（embodied cognition）的研究传统。Pfeifer 和 Bongard 在《How the Body Shapes the Way We Think》中论证，智能并非独立于身体的抽象计算，而是被身体的形态、材料和感知—运动能力所约束、同时也被其所赋能\cite{pfeifer2006body}。这一判断对具身基础模型的设计有直接含义：动作空间的选择、传感器的配置和本体的动力学特性，不是可以随意替换的“实现细节”，而是塑造模型所学表征与策略的结构性因素。
+
+具身智能区别于纯软件 AI 的核心特征可以概括为四条：
+\begin{itemize}
+  \item \textbf{物理具身}：智能体拥有物理身体，动作受动力学、运动学和接触约束，不能输出任意数值向量；
+  \item \textbf{感知—行动闭环}：观测影响动作，动作改变观测，二者构成实时闭环，而非开环的“输入—输出”映射；
+  \item \textbf{实时性约束}：物理世界的演化不会等待计算完成，决策必须在严格的时间预算内完成；
+  \item \textbf{不确定性}：传感器噪声、执行器误差、环境动态和人类行为共同构成不可消除的不确定性。
+\end{itemize}
+
+这四条特征直接决定了具身世界模型与通用视频生成模型的差异：后者可以离线生成分钟级视频，前者必须在毫秒到秒级完成预测并支撑闭环决策。
+
+\subsection{具身系统的分层组成}
+
+典型的具身系统可以组织为三层，每层运行在不同的时间尺度上（图~\ref{fig:embodied-layers}）：
+\begin{itemize}
+  \item \textbf{任务层}：接收语言指令或高层目标，负责任务分解与子目标设定，运行频率通常低于 1\,Hz；
+  \item \textbf{决策层}：策略网络根据观测、指令和本体感受输出动作，运行频率通常在 1---100\,Hz；
+  \item \textbf{执行层}：控制器将动作指令转化为电机力矩或关节位置，运行频率通常在 100---1000\,Hz。
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    layer/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                  fill=structurecolor!10, minimum width=9cm, minimum height=1.1cm,
+                  align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[layer, fill=third!15] (task) at (0,6) {\textbf{任务层}：语言指令、任务规划（$<$1\,Hz）};
+    \node[layer, fill=second!15] (policy) at (0,4) {\textbf{决策层}：策略网络 $\pi(a\mid o,l)$（1---100\,Hz）};
+    \node[layer] (control) at (0,2) {\textbf{执行层}：关节控制器、力矩控制（100---1000\,Hz）};
+    \node[layer, fill=gray!15] (plant) at (0,0) {\textbf{物理世界}：机器人本体、物体、环境};
+
+    \draw[arrow] (task) -- (policy);
+    \draw[arrow] (policy) -- (control);
+    \draw[arrow] (control) -- (plant);
+    \draw[arrow] (plant.east) -- ++(1.2,0) |- (policy.east);
+  \end{tikzpicture}}
+  \caption{具身系统的三层结构与频率分层。任务层负责语义与规划，决策层输出动作，执行层完成力矩控制。VLA 与 WAM 主要位于决策层，但需要与上下两层的频率约束协同。}
+  \label{fig:embodied-layers}
+\end{figure}
+
+这一分层解释了第~10.4 节中“双系统架构”的由来：系统~2 对应任务层与决策层的高层部分，系统~1 对应决策层的低层部分。Helix~02 的“系统~0”进一步下沉到执行层\cite{figure2026helix02}。无论世界模型以何种形式嵌入，它都必须尊重这一频率分层：一个在 1\,Hz 下准确的预测，在 50\,Hz 的闭环控制中可能毫无用处；反之，一个 50\,Hz 的快速策略，如果没有任务层的语义约束，也可能做出语义上错误的行为。
+
+\subsection{动作空间与本体感受}
+
+动作的表示方式直接决定了 VLA 和 WAM 的架构设计，是理解第~10.4 至 10.6 节的关键。2025 年发表的 VLA 综述《An Anatomy of Vision-Language-Action Models: From Modules to Milestones and Challenges》将动作表示归纳为离散空间、连续空间和混合空间三类，并指出这一选择在性能与可学习性之间存在核心权衡\cite{xu2025anatomy}。
+
+\textbf{关节空间与笛卡尔空间}。关节空间（joint space）用每个关节的角度或力矩描述动作，维度等于机器人的自由度；笛卡尔空间（Cartesian space）用末端执行器在三维空间中的位置和姿态描述动作，通常为 6-DoF（三轴位置加三轴旋转）或 7-DoF（额外加夹爪开合）。两者之间通过正运动学和逆运动学相互转换\cite{siciliano2010robotics}。VLA 通常输出笛卡尔空间的动作，因为这一表示与视觉观测的对应关系更直接；底层控制器则工作在关节空间。
+
+\textbf{动作表示形式}。常见的动作表示包括三类：
+\begin{itemize}
+  \item \textbf{离散动作 token}：将连续控制量分箱后作为下一 token 分类问题，自然复用 Transformer 的自回归训练。RT-1、RT-2、OpenVLA 采用这一路线\cite{brohan2022rt1,brohan2023rt2,kim2024openvla}；
+  \item \textbf{连续动作向量}：直接在归一化的连续域中回归动作，产生更平滑、更高精度的控制，与扩散策略和流匹配策略自然对齐。Octo 的扩散头和 $\pi_0$ 的流匹配头属于这一类\cite{octo2024,black2024pi0}；
+  \item \textbf{混合表示}：对不同控制面分别使用离散和连续编码，例如末端位置用连续回归、夹爪开合用离散分类。
+\end{itemize}
+
+\textbf{动作分块}。动作分块（action chunking）是一次输出未来若干步动作而非单步动作的策略，由 ACT 在 2023 年系统提出\cite{zhao2023act}。动作分块的核心价值在于降低推理频率、减少闭环中的误差累积：策略不需要每一步都重新推理，而是一次生成一段动作序列并执行其中若干步。这一设计被 $\pi_0$、$\pi_{0.5}$ 和多数现代 VLA 广泛采用\cite{black2024pi0,black2025pi05}。OpenVLA-OFT\cite{openvla-oft-2025} 同时采用双向注意力、连续动作回归和大小为 8 的动作分块。只使用第三人称图像时，LIBERO 平均成功率为 95.3\%；加入腕部相机和本体感受后为 97.1\%。动作生成吞吐量提高 26 倍，来自并行解码与动作分块。
+
+\textbf{本体感受}。本体感受（proprioception）指机器人对自身状态的感知，包括关节角度、关节速度、关节力矩以及末端执行器的位姿和速度。VLA 综述指出，本体感受是低维结构化向量，常用 MLP 编码，再通过拼接或 FiLM 一类条件调制，与视觉和语言表示融合\cite{xu2025anatomy}。对照实验表明，当前状态是否提高闭环成功率取决于任务；离散状态提示给出了唯一有区间支持的总体增益，最佳接口随任务族变化。短历史有帮助，过长的原始历史可能变差\cite{zhao2026proprioception}。在动作分块策略中，本体感受还参与决定动作块的时序边界和夹爪开合时机。
+
+\textbf{动作频率}。不同任务对控制频率的要求差异很大：导航通常在 1--10\,Hz，桌面操作在 10---50\,Hz，灵巧手和全身控制可达 100--1000\,Hz。VLA 的推理频率通常低于底层控制频率，因此需要动作分块或异步执行来桥接这一差距。$\pi_0$ 追求 50\,Hz 控制\cite{black2024pi0}、DreamZero 实现 7\,Hz 闭环控制\cite{ye2026dreamzero}，都是在这一频率约束下的工程选择。
+
+\begin{table}[htbp]
+  \caption{具身动作表示的常见形式}
+  \label{tab:action-representations}
+  \centering
+  \small
+  \begin{tabular}{p{0.16\textwidth}p{0.20\textwidth}p{0.22\textwidth}p{0.20\textwidth}}
+  \toprule
+  \textbf{表示形式} & \textbf{维度} & \textbf{训练范式} & \textbf{代表工作} \\
+  \midrule
+  离散动作 token & 每维若干 bin & 自回归交叉熵 & RT-1, RT-2, OpenVLA \\
+  连续动作向量 & 6--7 维 & 扩散 / 流匹配 / 回归 & Octo, $\pi_0$ \\
+  动作分块 & $K \times 6$--$7$ 维 & ACT 用 CVAE 与 L1\newline $\pi_0$、$\pi_{0.5}$ 用流匹配 & ACT, $\pi_0$, $\pi_{0.5}$ \\
+  关节力矩 & 等于自由度 & 强化学习 / MPC & 底层控制器 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{数据来源与学习范式}
+
+具身智能的数据稀缺是理解世界模型动机的关键。与语言模型可用的万亿级 token 不同，机器人操作数据的规模通常只有数万到数十万条轨迹。具身数据的主要来源包括：
+\begin{itemize}
+  \item \textbf{遥操作}：人类通过 VR 手柄、主从臂或动捕设备远程控制机器人，采集高质量的“观测—动作”配对数据。数据质量高但采集成本大，是早期 RT-1、RT-2 和 $\pi_0$ 的主要数据源\cite{brohan2022rt1,brohan2023rt2,black2024pi0}；
+  \item \textbf{跨具身数据集}：Open X-Embodiment 汇集了 22 种机器人、超过 100 万条轨迹，使跨平台迁移首次成为可系统研究的问题\cite{oneill2024openx}；
+  \item \textbf{人类视频演示}：第一人称或第三人称的人类操作视频，规模大但缺乏动作标签，需要逆动力学或动作伪标签来桥接\cite{gr00tn17_2026,hydra0_2026}；
+  \item \textbf{仿真数据}：在 MuJoCo、Isaac Sim 等物理引擎中生成的合成轨迹，规模可控但存在仿真—真实差距；
+  \item \textbf{互联网视频}：大规模无标注视频，可用于预训练物理先验，但动作标注几乎不可得。
+\end{itemize}
+
+学习范式方面，具身智能主要依赖\textbf{模仿学习}（从演示中学习策略）和\textbf{强化学习}（通过试错优化回报）。VLA 的主流训练范式是模仿学习加大规模预训练；近期的 RL 后训练工作开始将自主执行的成败信号引入策略改进\cite{pi06recap2025,safedojo2026}。世界模型在这一图景中的角色，正是通过生成合成数据或提供想象环境，缓解数据稀缺和试错成本，这构成了第~10.2 节三种角色的直接动机。
+
+\subsection{具身形态的多样性}
+
+“具身”不等于“人形”。常见的具身形态包括：固定基座机械臂（6--7 自由度）、移动操作平台、人形机器人（20 以上自由度）、灵巧手以及四足机器人。不同形态的动作空间、动力学和感知配置差异很大，这构成了\textbf{跨具身泛化}的核心困难：在一个形态上训练的 VLA 或 WAM，如何迁移到另一个形态？
+
+跨具身问题在 Open X-Embodiment 和 RT-X 中被首次系统提出\cite{oneill2024openx}，并在后续工作中获得了动作空间层面、观测层面和表征层面的不同解法\cite{hydra0_2026,oscar2026,unitas2026}。读者在阅读第~10.4 至 10.6 节时，应始终带着一个问题：该方法是在哪一层实现跨具身的？三层的代价和适用范围完全不同。
+
+
+\section{具身智能中世界模型的三种角色}
+
+第~10.1 节建立了具身系统的基本概念框架。本节回答一个更具体的问题：在具身智能系统的不同位置和不同时间尺度上，世界模型究竟承担什么功能？南开大学与新加坡科技设计大学联合团队的综述将具身世界模型的职能归纳为三类：作为云端数据合成引擎、作为环境代理以及作为机器人的``大脑''\cite{li2025embodiedsurvey}。
+
+这三个角色并非简单的功能罗列，而是对应三种\textbf{根本不同的建模范式}。数据合成引擎是\textbf{离线、开环}的：世界模型生成数据后即退出回路，策略的误差不会回流。环境代理是\textbf{闭环}的：世界模型的预测作为下一时刻的观测返回给智能体，误差在交互中累积或纠正。机器人大脑是\textbf{实时闭环}的：世界模型必须在毫秒到秒级的预算内完成预测并直接产出动作。表~\ref{tab:embodied-roles} 给出总体定位，后续三小节分别围绕每个角色的\textbf{核心定义、技术机制与评测标准}展开。
+
+\begin{table}[htbp]
+  \caption{具身世界模型三种角色的概念对比}
+  \label{tab:embodied-roles}
+  \centering
+  \small
+  \begin{tabular}{p{0.12\textwidth}p{0.18\textwidth}p{0.18\textwidth}p{0.18\textwidth}p{0.14\textwidth}}
+  \toprule
+  \textbf{角色} & \textbf{回路属性} & \textbf{核心定义} & \textbf{关键评测} & \textbf{部署位置} \\
+  \midrule
+  数据合成引擎 & 离线、开环 & 世界模型作为数据发生器，策略在其外独立训练 & 下游策略在真实任务上的表现 & 云端离线 \\
+  环境代理 & 闭环 & 世界模型作为交互环境，预测反馈给智能体 & 闭环任务成功率；策略排名一致性 & 云端/本地 \\
+  机器人大脑 & 实时闭环 & 世界模型嵌入控制回路，预测直接转化为动作 & 实时性；动作耦合性 & 机器人本体 \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{角色一：数据合成引擎}
+
+数据合成引擎的角色可以精确地定义为：\textbf{世界模型 $\mathcal{W}$ 以离线方式生成合成交互轨迹，策略 $\pi$ 在这些轨迹上独立训练，部署时 $\mathcal{W}$ 完全退出回路}。形式化地，给定初始场景 $s_0$ 和动作序列 $a_{0:H-1}$，世界模型生成未来观测
+\begin{equation}
+   \label{eq:data-engine}
+   \{\hat{o}_{1:H}\}=\mathcal{W}(s_0,a_{0:H-1}),
+\end{equation}
+与动作一起构成合成轨迹 $\{(s_0,a_{0:H-1},\hat{o}_{1:H})\}$，用于训练 $\pi$。这里的关键结构特征是：\textbf{训练信号从 $\mathcal{W}$ 流向 $\pi$，但 $\pi$ 的梯度不回流到 $\mathcal{W}$；推理时 $\pi$ 不调用 $\mathcal{W}$}。因此，数据合成引擎本质上是\textbf{开环}的：生成数据的物理偏差会以数据分布偏移的形式传递给策略，而没有任何在线机制可以纠正它。
+
+这一角色要真正替代真实数据，生成系统必须同时满足三个条件：\textbf{视觉保真度}支撑感知学习，\textbf{几何一致性}支撑空间推理，\textbf{物理合理性}支撑动作后果的因果建模。2025 年之后的工作正是围绕这三条要求展开的。GigaWorld-0 将这一角色工程化为一个显式的“数据引擎”框架\cite{gigaworld0_2025}：\textbf{GigaWorld-0-Video} 利用大规模视频生成，在外观、相机视角和动作语义的细粒度控制下产生多样、纹理丰富且时序连贯的具身序列，解决“视觉保真度与多样性”问题；\textbf{GigaWorld-0-3D} 结合 3D 生成建模、3D 高斯泼溅重建、可微物理系统辨识和可执行运动规划，显式地强制几何一致性与物理真实性，解决“几何与物理”问题\cite{gigaworld0_2025}。二者的联合优化使合成数据同时具备视觉保真度、空间一致性、物理合理性和指令对齐性，训练的可扩展性由 GigaTrain 框架以 FP8 精度和稀疏注意力保障\cite{gigaworld0_2025}。作者报告，GigaBrain-0 只使用 GigaWorld-0 生成的数据训练，训练期间没有真机交互，并在真实机器人上完成了任务\cite{gigaworld0_2025}。这一结果用“合成数据训练的策略能否在真实机器人上工作”直接验证了数据引擎的保真度，而不是依赖生成视频的视觉指标。
+
+RynnWorld-Teleop 提出了同一角色的另一条技术路径：\textbf{用生成式世界模型替代真实机器人，使数据采集与物理硬件解耦}，作者称之为“数字遥操作”（digital teleoperation）\cite{rynnworldteleop2026}。操作员的手势流驱动一个以机器人为中心的世界模型，从单张参考图像合成高保真的第一人称视频；记录下来的手势流作为\textbf{与具身无关的动作标签}，通过标准重定向迁移到任意目标机器人，从而得到完整的状态—动作轨迹\cite{rynnworldteleop2026}。技术上，它集成了深度感知骨骼条件化、在视频 Diffusion Transformer 上进行渐进式人—机器人训练，以及流式自回归蒸馏，将生成过程压缩为单次前向推理，在单张 H100 上实现 40+ FPS 的实时交互生成\cite{rynnworldteleop2026}。仅用其生成的数据训练的策略即可实现零样本仿真到真实迁移，用其数据增强真实数据集也能持续提升成功率\cite{rynnworldteleop2026}。与 GigaWorld-0 的差异不在“是否生成数据”，而在\textbf{动作标签的来源}：GigaWorld-0 从生成视频中恢复伪动作或依赖预先指定的动作序列，RynnWorld-Teleop 则把操作员的手势流本身作为具身无关的动作标签，使动作不需要从视觉中反推，动作标签的质量不再受限于逆动力学模型的精度。
+
+\begin{definition}[数据合成引擎的核心判据] \label{def:data-engine-criterion}
+判断一个系统是否属于数据合成引擎角色，关键看三点：第一，世界模型是否在策略训练完成后退出回路（离线）；第二，策略的梯度是否不回流到世界模型（开环）；第三，评测是否锚定在下游策略的真实任务表现上，而非生成数据的视觉指标。GigaWorld-0 和 RynnWorld-Teleop 都满足这三点\cite{gigaworld0_2025,rynnworldteleop2026}。数据合成引擎的固有风险是：生成数据的物理偏差会以数据分布偏移的形式传递给策略，且没有在线纠正机制。
+\end{definition}
+
+\subsection{角色二：环境代理}
+
+环境代理的角色将世界模型从“数据发生器”提升为“\textbf{交互环境}”。其定义是：智能体在观测 $o_t$ 下选择动作 $a_t$，世界模型返回 $\hat{o}_{t+1}=\mathcal{W}(o_t,a_t)$ 作为下一时刻的观测，交互持续直到任务结束。与数据合成引擎的根本区别在于\textbf{闭环}：世界模型的预测不是一次性生成后就被丢弃，而是成为智能体后续决策的输入，预测误差会在交互中累积。这一角色的核心概念是\textbf{动作响应保真度}（action-response fidelity）：世界模型必须对动作做出\textbf{在因果上正确}的响应，而不是生成视觉上合理但与动作无关的未来。一个在互联网视频上预训练的高质量视频生成器，如果没有在动作—观测对上做过后训练，它对低层控制信号的响应可能完全不准确，在闭环中毫无用处。
+
+环境代理的评测因此分为两个递进层次：第一层问“世界模型能否支撑智能体完成任务”，对应闭环任务成功率；第二层问“世界模型给出的策略评估是否可信”，对应生成环境中的策略成功率与真实机器人上的成功率是否排名一致。World-in-World 属于第一层\cite{zhang2026worldinworld}。它是首个在闭环具身环境中评估生成式世界模型的开放平台，提供统一的“Propose-Simulate-Revise”在线规划策略和标准化的 Action API，使异构世界模型可以在同一交互协议下被比较；同时整理了四个闭环环境，以\textbf{任务成功率而非视觉质量}作为首要指标\cite{zhang2026worldinworld}。其三个发现对世界模型设计具有直接指导意义：\textbf{视觉质量本身并不保证任务成功}，可控性比画面逼真度更重要；\textbf{用动作—观测数据进行后训练扩展，比升级预训练视频生成器更有效}，作者把后训练数据量与闭环成功率的关系称为具身场景下世界模型的首个“数据缩放定律”，环境代理的保真度瓶颈不在于“生成模型够不够强”，而在于“模型是否被专门训练来响应动作”；\textbf{分配更多推理时计算可以显著提升闭环性能}\cite{zhang2026worldinworld}。第二个发现是环境代理角色最直接的实证：一个预训练视频生成器的视觉质量再高，如果它没有在动作—观测对上做过后训练，在闭环中对控制信号的响应就是不可靠的，\textbf{动作响应保真度不能从视觉质量推断，必须通过闭环评测测量}。
+
+ProWorld 把环境代理的评测推进到第二层\cite{proworld2026}。它问的不是“世界模型能否支撑任务完成”，而是“世界模型给出的策略评估是否可信”：如果用一个动作条件世界模型作为闭环测试环境，让三个不同的策略在其中执行，它们的成功率排序是否与真实机器人上的排序一致？ProWorld 的设计针对两个被此前工作忽视的要求\cite{proworld2026}：世界模型必须返回策略决策所需的\textbf{完整观测空间}，包括多视角相机画面和本体感受状态，而不仅仅是单目视频；世界模型必须\textbf{忠实保留失败的交互}，如果策略抓取失败，不能把它渲染成“成功抬起”，否则会系统性地高估策略能力。前者通过共享 Transformer 联合预测多视角视频和机器人状态、并用 Shared-Time View Encoding 区分相机同时保持时间同步来实现，后者通过在训练中混入高保真仿真中采集的失败交互来抑制“交互幻觉”\cite{proworld2026}。在三个策略、四个局部操作任务上，ProWorld 生成的闭环成功率与真实成功率之间达到 Pearson 相关 0.95、Spearman 相关 0.94；在 TriWorldBench 上取得 53.68 的总分，超过最强基线的 51.72\cite{proworld2026}。这一结果的含义是：一个设计良好的世界模型不仅可以在闭环中“跑”策略，还可以作为策略筛选工具，替代部分昂贵的真实机器人试验。
+
+\begin{definition}[环境代理的两个评测层次] \label{def:env-agent-criterion}
+第一层是\textbf{闭环可执行性}：世界模型能否在闭环中支撑智能体完成任务，以任务成功率衡量（World-in-World 的贡献\cite{zhang2026worldinworld}）。第二层是\textbf{策略评估可信度}：世界模型给出的策略成功率是否与真实机器人上的成功率排名一致，以相关性衡量（ProWorld 的贡献\cite{proworld2026}）。两者的共同前提是\textbf{动作响应保真度}：世界模型对动作的响应必须在因果上正确，否则闭环中的误差累积会使任务成功率和策略排名都失去意义。World-in-World 的发现“动作后训练比升级视频生成器更有效”正是这一前提的实证\cite{zhang2026worldinworld}。
+\end{definition}
+
+\subsection{角色三：机器人的``大脑''}
+
+机器人大脑是三种角色中对\textbf{延迟}和\textbf{动作耦合}要求最高的一种。其定义是：世界模型嵌入机器人的实时控制回路，在每一控制步接收观测和指令，预测未来状态，并直接产出可执行动作。数据合成引擎可以离线运行数小时，环境代理可以在仿真中以低于实时的速度运行，而机器人大脑必须在毫秒到秒级的预算内完成“观测—预测—动作”的闭环。这一角色的核心张力是\textbf{表达能力与实时性的权衡}。视频生成模型参数量大、生成质量高，但推理速度往往远低于实时控制的要求。机器人大脑的设计问题因此不是“如何让世界模型更准”，而是\textbf{如何让预测与动作的联合建模在实时预算内可行}。
+
+LingBot-VA 代表了“自回归联合生成 + 闭环推演”的解法。它把自回归视频—动作世界建模用于机器人控制，将大规模视频生成模型与机器人控制深度融合：模型在生成“下一步世界状态”的同时直接推演并输出对应的动作序列，使机器人能够“边推演、边行动”\cite{lingbotva2026}。其闭环推演机制在每一步生成时纳入真实传感器的实时反馈，形成“预测—执行—感知—修正”的闭环；执行之后，模型根据近期反馈再做一次前向动力学，并把这次由反馈锚定的预测写入 KV cache，替换过时的视觉预测\cite{lingbotva2026}。从机器人大脑角色的角度看，LingBot-VA 的关键设计判断是：\textbf{自回归结构天然适合实时闭环}：自回归模型逐帧生成，每生成一步就可以立即执行并接收反馈，而不需要等待完整的未来视频生成完毕。它同时利用了自回归视频模型的两大优势\cite{lingbotva2026}：\textbf{长期记忆能力}，在包含重复状态的复杂任务中能够记住完整历史以避免陷入循环；\textbf{少样本快速学习}，少至 50 条演示即可适配。实验表明，在困难真机任务上，成功率相比 $\pi_{0.5}$ 提升超过 20\%，RoboTwin 2.0 超过 90\%，LIBERO 达到 98.5\%\cite{lingbotva2026}。
+
+MotuBrain 代表了另一种解法：不是把视频和动作分成两个模块再耦合，而是\textbf{在一个统一的多模态生成模型中联合建模二者}，然后通过系统级推理优化使其在实时预算内可行\cite{motubrain2026}。它基于 UniDiffuser 公式和三流 Mixture-of-Transformers 架构（视频流、动作流、语言流），单一模型支持策略学习、世界建模、视频生成、逆动力学和联合视频—动作预测等多种推理模式\cite{motubrain2026}。为了让统一模型在真实机器人上可用，MotuBrain 在推理栈上做了系统性优化：步数缩减、编译、FP8 量化、DiT 缓存、V2A 风格的动作单独推理，以及实时分块闭环执行，相比朴素基线实现超过 50 倍加速；在 RoboTwin 2.0 的干净和随机化设置下分别达到 95.8\% 和 96.1\% 的平均成功率，仅需 50—100 条轨迹即可适应新的人形具身\cite{motubrain2026}。
+
+LingBot-VA 与 MotuBrain 的对比揭示了机器人大脑角色的两个设计维度。第一是\textbf{预测与动作的组织方式}：LingBot-VA 用自回归序列将二者交错，MotuBrain 用统一扩散流将二者联合。第二是\textbf{实时性的实现路径}：LingBot-VA 依赖自回归的逐帧生成天然支持闭环，MotuBrain 依赖推理栈的系统级优化。两者的共同判断是：\textbf{预测必须与动作生成共享同一生成过程或同一表征}，否则在实时约束下，两个模块之间的接口开销会使耦合收益损失殆尽。
+
+\begin{definition}[机器人大脑的核心判据] \label{def:robot-brain-criterion}
+机器人大脑的判据不在“预测是否准确”，而在\textbf{预测是否在实时预算内与动作生成耦合}。LingBot-VA 用自回归逐帧生成 + KV-cache 替换实现实时耦合\cite{lingbotva2026}；MotuBrain 用统一 UniDiffuser 建模 + 推理栈加速实现 50 倍加速下的可部署频率\cite{motubrain2026}。两者都表明：在机器人大脑的位置上，单纯把世界模型“缩小”或“加速”是不够的，预测与动作的联合建模方式本身决定了系统能否在闭环中稳定运行。
+\end{definition}
+
+\subsection{三种角色的协同与边界}
+
+三种角色并非互斥，而是在具身系统的不同位置和时间尺度上分工协作。数据合成引擎在云端离线生成训练数据，为 VLA 或 WAM 提供训练数据\cite{gigaworld0_2025,rynnworldteleop2026}；环境代理在仿真或云端闭环中评估策略、筛选模型\cite{zhang2026worldinworld,proworld2026}；机器人大脑在机器人本体上实时运行，将预测转化为动作\cite{lingbotva2026,motubrain2026}。一个成熟的具身系统可能同时使用三者：GigaWorld-0 生成数据训练 VLA，World-in-World 或 ProWorld 评估该 VLA 在闭环中的表现，LingBot-VA 或 MotuBrain 作为部署时的实时控制器。
+
+但三者的技术需求存在根本张力。数据合成引擎追求\textbf{视觉保真度和数据多样性}，环境代理追求\textbf{动作响应保真度和评估可靠性}，机器人大脑追求\textbf{实时性和动作耦合性}。同一个世界模型很难同时满足三者的最优。World-in-World 的发现“高视觉质量不等于任务成功”正是这一张力的实证\cite{zhang2026worldinworld}。这一张力构成了第~10.5 节 WAM 设计空间讨论的直接背景：预测粒度和架构耦合的不同选择，本质上是在三种角色之间做权衡\cite{shen2026wamsurvey}。
+
+2026 年 12 月，OpenAI 报告 GPT-Ada 在实验室真机上执行家庭与工厂任务，并在内部 50 项基准的仿真和真机评测中超过此前的 OpenAI 模型\cite{openai2026voyager}。演示视频左侧为模型控制仿真机器人，右侧为 GPT-Ada 在实验室真机上执行这些任务。官方说明，仿真场景由一个 AI 模型搭建，用来贴近真实布置。钢琴练习一例中，模型先在仿真中尝试不同手部动作，再在真机钢琴上尝试。公开材料同时写明，这些能力如何迁移到机器人系统仍处早期，安全与可靠性要求更高。这类结果作为具身应用背景。它是否构成世界模型，取决于状态维护、动作条件预测和闭环评测。
+
+\section{世界模型与策略的架构融合范式}
+
+第~10.2 节从功能角度区分了世界模型的三种角色。本节转向一个更结构性的问题：在模型架构内部，世界预测与动作生成究竟以何种方式连接？这一问题决定了三件事：\textbf{梯度能否从策略目标流向世界模型}、\textbf{推理时动作是否显式依赖预测}、以及\textbf{预测的中间结果能否被外部观察或审计}。
+
+2025 年发表的一篇综述首次从“架构集成”视角将现有研究划分为模块化、顺序和统一三大范式，并用两个独立维度来刻画耦合强度：\textbf{梯度流动}（G）指策略的优化梯度能否反向传播到世界模型；\textbf{信息依赖}（I）指推理时策略输出动作是否显式依赖世界模型预测的未来状态\cite{integrating2025worldmodels}。这一框架的洞察在于：耦合强度不是一个单一维度，两个维度可以独立变化。例如，一个系统可以让梯度完全不回流，但推理时严格依赖预测（纯顺序架构）；也可以让梯度联合优化，但推理时预测不作为一个独立输出暴露（统一架构的内部化）。
+
+本节采用这一三级谱系，但为每一级补充一个在工程上可操作的\textbf{判别标准}：世界模型是否在策略训练完成后退出回路（模块化）、动作是否以预测为前置条件且预测保持为可独立审计的对象（顺序）、世界预测和动作生成是否共享同一骨干网络并联合训练（统一）。表~\ref{tab:fusion-spectrum} 给出总体定位，图~\ref{fig:fusion-overview} 给出谱系的可视化总览。
+
+\begin{table}[htbp]
+  \caption{世界模型与策略融合的三级谱系与判别标准}
+  \label{tab:fusion-spectrum}
+  \centering
+  \small
+  \begin{tabular}{p{0.09\textwidth}p{0.15\textwidth}p{0.17\textwidth}p{0.20\textwidth}p{0.15\textwidth}}
+  \toprule
+  \textbf{范式} & \textbf{梯度流动} & \textbf{推理依赖} & \textbf{可操作判别标准} & \textbf{代表工作} \\
+  \midrule
+  模块化 & 无 & 无 & 世界模型在策略训练后完全退出 & DreamGen \\
+  顺序 & 单向或经瓶颈 & 有 & 预测是动作的前置条件，且保持为可独立审计的输出 & PLaW-VLA, DIAL \\
+  统一 & 联合优化 & 有 & 共享同一骨干网络，并在同一训练目标下联合优化 & WorldVLA, UWM, UniVLA \\
+  \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=3.4cm, minimum height=2.2cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor},
+    grad/.style={->, thick, red!70, dashed},
+    label/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+    \node[box] (mod) at (0,0) {\textbf{模块化}\\世界模型 $\mathcal{W}$\\策略 $\pi$};
+    \node[box, fill=second!15] (seq) at (5,0) {\textbf{顺序}\\预测为前置条件\\动作以预测为条件};
+    \node[box, fill=third!15] (uni) at (10,0) {\textbf{统一}\\共享骨干\\联合生成};
+
+    \draw[arrow] (mod) -- (seq);
+    \draw[arrow] (seq) -- (uni);
+
+    \node[label, below=0.15cm of mod] {$G=0,\ I=0$\\预测完全可审计};
+    \node[label, below=0.15cm of seq] {$G$: 单向/瓶颈, $I=1$\\预测部分可审计};
+    \node[label, below=0.15cm of uni] {$G$: 联合, $I=1$\\共享骨干、联合训练};
+
+    \node[font=\footnotesize, above=0.2cm of mod] {耦合性低};
+    \node[font=\footnotesize, above=0.2cm of uni] {耦合性高};
+    \node[font=\footnotesize, above=0.2cm of seq] {耦合性中};
+  \end{tikzpicture}}
+  \caption{世界模型与策略融合的三级谱系。从左到右耦合性递增、可审计性递减。$G$ 表示梯度流动，$I$ 表示推理时信息依赖。}
+  \label{fig:fusion-overview}
+\end{figure}
+
+\subsection{模块化架构：世界模型作为离线数据引擎}
+
+模块化架构的判别标准可以精确地表述为三个“零”：\textbf{梯度回流为零}，即策略的优化目标不产生任何流向世界模型的梯度；\textbf{推理依赖为零}，即策略在部署时不调用世界模型；\textbf{运行时耦合为零}，即世界模型在策略训练完成后完全退出系统。世界模型在此的角色不是规划器，而是\textbf{离线数据引擎}：它生成合成轨迹，策略在这些轨迹上独立训练。
+
+\textbf{DreamGen} 是这一范式最清晰的工程实例（CoRL 2025）\cite{dreamgen2025}。它的四阶段流水线把模块化的“三个零”体现得很彻底，如图~\ref{fig:modular-pipeline} 所示\cite{dreamgen2025}。第一，在目标机器人的\textbf{少量遥操作数据}上微调图像到视频的扩散世界模型，使其捕获特定具身的动力学。DreamGen 的实验设置中，这些数据仅来自\textbf{单一环境中的单一拾放任务}\cite{dreamgen2025}。第二，用初始帧和语言指令提示世界模型，生成机器人视频，覆盖域内行为以及新环境中的新行为。第三，用潜在动作模型或逆动力学模型从生成视频中恢复伪动作序列。第四，将视频—伪动作对（“神经轨迹”）用于训练下游视觉运动策略。整个流程中，策略的梯度从未回流到世界模型；部署时世界模型也完全不参与动作生成\cite{dreamgen2025}。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+  stage/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.35cm, minimum height=1.12cm,
+                align=center, font=\footnotesize},
+  wm/.style={rectangle, rounded corners, draw=second, thick,
+             fill=second!15, minimum width=2.35cm, minimum height=1.12cm,
+             align=center, font=\footnotesize},
+  pol/.style={rectangle, rounded corners, draw=third, thick,
+              fill=third!15, minimum width=2.35cm, minimum height=1.12cm,
+              align=center, font=\footnotesize},
+  arrow/.style={->, thick, black!70},
+  label/.style={font=\scriptsize, align=center, text=black!70}
+]
+  \node[stage, fill=gray!15] (data) at (0,0) {少量遥操作数据};
+  \node[wm] (wm) at (3.05,0) {微调视频\\世界模型};
+  \node[wm] (gen) at (6.10,0) {生成机器人\\视频};
+  \node[wm] (idm) at (9.15,0) {IDM / LAM\\恢复伪动作};
+  \node[pol] (policy) at (12.70,0) {训练下游\\策略 \(\pi\)};
+
+  \draw[arrow] (data) -- (wm);
+  \draw[arrow] (wm) -- (gen);
+  \draw[arrow] (gen) -- (idm);
+  \draw[arrow] (idm) -- (policy);
+
+  \draw[red!70, thick, dashed] (10.92,-0.92) -- (10.92,0.92);
+  \node[font=\scriptsize, text=red!75!black, align=center, fill=white, inner sep=1pt] at (10.92,1.52) {梯度止于此处};
+
+  \draw[decorate, decoration={brace, amplitude=7pt, mirror}, thick, second]
+    ([yshift=-0.16cm]wm.south west) -- ([yshift=-0.16cm]idm.south east)
+    node[midway, below=0.36cm, font=\scriptsize, text=second] {世界模型域：离线生成，阶段 4 后退出};
+  \node[font=\scriptsize, below=0.40cm of policy, text=third] {策略域：梯度只更新 \(\pi\)};
+
+  \node[label, above=0.12cm of wm] {阶段 1};
+  \node[label, above=0.12cm of gen] {阶段 2};
+  \node[label, above=0.12cm of idm] {阶段 3};
+  \node[label, above=0.12cm of policy] {阶段 4};
+\end{tikzpicture}}
+  \caption{DreamGen 的四阶段流水线。阶段 1 到阶段 3 在世界模型域内离线完成，阶段 4 训练下游策略。中间的虚线表示策略梯度止于策略域，不进入世界模型；阶段 4 完成后，世界模型退出系统。}
+  \label{fig:modular-pipeline}
+\end{figure}
+
+DreamGen 的关键设计判断是：\textbf{世界模型的价值不需要通过“在线想象”来实现}。此前的工作多将视频世界模型用作实时规划器，但 DreamGen 发现，把它当作合成数据生成器反而能更充分地释放其泛化潜力：仅用单一环境单一任务的遥操作数据，就让 GR1 人形机器人在\textbf{10 个新环境中执行 22 种新行为}，每个任务仅需约 50 条神经轨迹用于学习\cite{dreamgen2025}。DreamGen 的作者将这一范式的转变概括为“从扩展人类遥操作数据转向通过世界模型扩展 GPU 计算”\cite{dreamgen2025}。这一结果的含义是，模块化架构的“信息损失”并不一定是致命的。只要世界模型生成的数据足够多样且物理合理，策略仍然可以获得强泛化能力。
+
+但模块化架构的代价同样明确，且可以从“三个零”直接推出。世界模型的预测误差会以\textbf{数据分布偏移}的形式传递给策略，而不是以“可在线纠正的预测”的形式。如果生成的视频在某个物理细节上系统性偏离真实世界，策略会把这些偏差当作真实规律来学习，而没有任何闭环机制可以纠正它们。DreamGen 通过 DreamGen Bench 来缓解这一问题。该基准显示视频生成性能与下游策略成功率之间存在强相关，从而可以用生成指标\textbf{离线}筛选世界模型\cite{dreamgen2025}。但离线筛选替代不了在线纠正：模块化架构把“预测的准确性”转化为“数据的保真度”，用可离线审计的生成指标换取推理时的零延迟与零耦合。
+
+\begin{definition}[模块化架构的判别标准] \label{def:modular-fusion}
+世界模型 $\mathcal{W}$ 和策略 $\pi$ 独立训练。训练目标中不包含任何从 $\pi$ 到 $\mathcal{W}$ 的梯度项；推理时 $\pi$ 不调用 $\mathcal{W}$；$\mathcal{W}$ 在 $\pi$ 训练完成后完全退出系统。DreamGen 的“微调世界模型 $\to$ 生成视频 $\to$ 恢复伪动作 $\to$ 训练策略”是这一范式的标准流水线\cite{dreamgen2025}。其固有风险是预测偏差以数据分布偏移的形式传递，只能通过离线筛选（如 DreamGen Bench）间接缓解。
+\end{definition}
+
+\subsection{顺序架构：预测作为动作的前置条件}
+
+顺序架构在模块化基础上引入了一个关键变化：\textbf{策略在推理时显式消费世界模型的预测}，因此信息依赖从零变为有；但梯度流动仍然受限：要么完全不回流，要么只经一个受控的瓶颈部分回流。其判别标准是：\textbf{预测在推理时构成动作的前置条件，并且保持为一个可被外部独立观察、验证或干预的对象}。根据预测以何种形式暴露、以及梯度以何种方式回流，顺序架构可以细分为两种实现：\textbf{显式预测条件}和\textbf{可微潜在瓶颈}，图~\ref{fig:sequential-two} 给出二者的结构对比。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.4cm, minimum height=1cm,
+                align=center, font=\footnotesize},
+    pred/.style={rectangle, rounded corners, draw=second!80!black, thick,
+                 fill=second!15, minimum width=2.4cm, minimum height=1cm,
+                 align=center, font=\footnotesize},
+    pol/.style={rectangle, rounded corners, draw=third!80!black, thick,
+                fill=third!12, minimum width=2.4cm, minimum height=1cm,
+                align=center, font=\footnotesize},
+    arr/.style={->, thick, black!60},
+    grad/.style={->, thick, red!70, dashed},
+    lbl/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    % ===== (a) 显式预测条件 =====
+    \node[font=\small\bfseries, text=structurecolor] at (5.1, 3.8) {(a) 显式预测条件（PLaW-VLA）};
+    \node[box] (obs_a) at (0, 2.5) {观测历史};
+    \node[pred] (wm_a) at (2.8, 2.5) {轻量级\\潜在世界模型};
+    \node[pred] (fut_a) at (5.6, 2.5) {潜在未来\\（固定条件）};
+    \node[pol] (policy_a) at (8.4, 2.5) {结构化因果\\注意力};
+    \node[box, fill=third!18] (act_a) at (11.2, 2.5) {动作};
+
+    \draw[arr] (obs_a) -- (wm_a);
+    \draw[arr] (wm_a) -- (fut_a);
+    \draw[arr] (fut_a) -- (policy_a);
+    \draw[arr] (policy_a) -- (act_a);
+
+    \node[lbl, text=second!80!black] at (4.2, 1.8) {单向信息流（预测已固定）};
+    \node[lbl, text=red!70] at (8.4, 1.3) {梯度不回流（纯顺序）};
+
+    % 虚线分隔线上移，增加 (b) 的空间
+    \draw[gray!40, thick, dashed] (-0.8, 0.6) -- (11.8, 0.6);
+
+    % ===== (b) 可微潜在瓶颈 =====
+    \node[font=\small\bfseries, text=second!80!black] at (5.1, 0.1) {(b) 可微潜在瓶颈（DIAL）};
+    \node[box] (vlm) at (0, -1.7) {VLM (System-2)};
+    \node[pred] (bottleneck) at (3.4, -1.7) {潜在视觉预见\\（可微瓶颈）};
+    \node[pol] (sys1) at (6.8, -1.7) {System-1\\（潜在逆动力学）};
+    \node[box, fill=third!18] (act_b) at (10.2, -1.7) {动作};
+
+    \draw[arr] (vlm) -- (bottleneck);
+    \draw[arr] (bottleneck) -- (sys1);
+    \draw[arr] (sys1) -- (act_b);
+
+    \draw[grad] (act_b.north) -- (10.2, -0.7) --
+      node[above, lbl, text=red!70] {动作梯度经瓶颈受控回流} (3.4, -0.7) -- (bottleneck.north);
+
+    \node[lbl, text=second!80!black] at (5.1, -2.6) {两阶段训练：解耦预热 $\to$ 端到端联合优化};
+  \end{tikzpicture}}
+  \caption{顺序架构的两种实现。(a) 显式预测条件（PLaW-VLA）：轻量潜在世界模型产生固定的潜在未来，结构化因果注意力以该未来为条件生成动作，推理时信息流严格单向；(b) 可微潜在瓶颈（DIAL）：VLM 合成的潜在视觉预见作为可微瓶颈，动作梯度经瓶颈受控回流至语义骨干。两者共同特征是：预测在推理时作为动作的前置条件，并保持为可独立审计的对象。}
+  \label{fig:sequential-two}
+\end{figure}
+
+\textbf{显式预测条件}的代表是 PLaW-VLA（CoRL 2026）\cite{plawvla2026}。它的设计动机来自一个对顺序架构的直接批评：完整像素级未来生成的成本和延迟不可接受，而现有生成式世界—动作模型恰恰要求这种完整生成。PLaW-VLA 的解决方案是训练一个\textbf{轻量级潜在世界模型}，在预训练的、面向预测的表示空间中建模任务相关的未来状态，从而避免预测与控制无关的视觉细节\cite{plawvla2026}。动作生成以观测历史、当前任务语义和预测的未来状态为条件，通过结构化因果注意力实现\cite{plawvla2026}。实验结果表明，在 RoboTwin Hard Horizon III 上，PLaW-VLA 达到 79.2\% 的成功率，相比其反应式基线（$\pi_{0.5}$ 骨干）提升 11.8 个百分点；在零样本 LIBERO-Plus 上，相比重建导向的潜在预测提升 1.77 个百分点\cite{plawvla2026}。由于避免了低层视觉重建，其推理延迟约为生成式世界—动作模型的 \textbf{1/19}\cite{plawvla2026}。
+
+PLaW-VLA 的结构性特征是：\textbf{动作以预测为条件，但动作不能反向改变已经生成的预测}。推理时的信息流是严格单向的：观测历史 $\to$ 潜在未来 $\to$ 动作。预测在推理时是一个已经固定的前置条件，外部可以检查“世界模型认为接下来会发生什么”。这一设计使顺序架构保持了较高的可审计性，代价是如果预测存在系统偏差，策略会基于错误的先决条件生成动作，误差沿单向信息流传播。
+
+\textbf{可微潜在瓶颈}的代表是 DIAL（2026）\cite{dial2026}。DIAL 的出发点是：现有端到端 VLA 把 VLM 当作多模态编码器，直接将视觉—语言特征映射到低层动作，这既浪费了 VLM 的高层决策能力，又容易在训练中破坏其语义表示。作者指出这种训练会导致 VLM 的语义表示“坍塌并对虚假的动作模式过拟合”\cite{dial2026}。DIAL 的解决方案是在 VLM 和低层控制器之间插入一个\textbf{可微的潜在意图瓶颈}：基于 VLM 的 System-2 在其原生 ViT 特征空间中合成“潜在视觉预见”，该预见显式编码了 VLM 的意图并作为结构化瓶颈；轻量级 System-1 再以该预见和当前观测为输入，通过潜在逆动力学解码出精确动作\cite{dial2026}。
+
+DIAL 的关键设计在于训练安排。它采用两阶段策略：先\textbf{解耦预热}，由 System-2 学习预测潜在未来，System-1 在真实未来引导下学习运动控制；再进行\textbf{端到端联合优化}，使动作感知的梯度在受控方式下精炼 VLM 骨干\cite{dial2026}。这一设计使梯度流动从“完全不回流”变为“经瓶颈受控回流”：预测仍然作为前置条件被显式消费，但梯度可以通过瓶颈到达语义骨干，而不会直接冲击 VLM 的预训练知识。在 RoboCasa GR1 Tabletop 上，相对某一对照方法，DIAL 的演示量减少到约十分之一，并展示了向未见物体和新构型的零样本泛化\cite{dial2026}。
+
+PLaW-VLA 与 DIAL 的并置揭示了顺序架构内部的一个重要区分：\textbf{预测作为条件的“强度”不同}。PLaW-VLA 的潜在未来是一个在推理时固定下来的条件向量，梯度即使回流也发生在训练阶段；DIAL 的潜在意图则是一个可微瓶颈，动作梯度在联合优化阶段持续塑造预测本身。但二者共享顺序架构的核心特征：推理时动作以预测为前置条件，预测的中间结果保持为可独立审计的对象。顺序架构的可审计性高于统一架构，低于模块化架构：世界模型“认为接下来会发生什么”可以作为一个独立的输出被检查、验证或干预。
+
+\begin{definition}[顺序架构的判别标准] \label{def:sequential-fusion}
+世界预测 $s_{t+1:t+H}$（或潜在预见 $z_{t+1}$）由世界模型/System-2 产生，策略/System-1 以该预测和当前观测为条件生成动作。推理时信息流是 $o_{\le t}\to$ 预测 $\to$ 动作，动作不能改变已经生成的预测；预测保持为可被外部独立观察和干预的对象。梯度可以完全不回流（纯顺序），也可以经可微瓶颈部分回流（DIAL 的两阶段训练）\cite{dial2026}。PLaW-VLA 的轻量潜在预测\cite{plawvla2026}和 DIAL 的潜在意图瓶颈代表两种实现。核心优势是可审计性，核心风险是预测误差沿单向信息流传播。
+\end{definition}
+
+\subsection{统一架构：预测与动作的联合生成}
+
+统一架构不再把世界模型和策略作为两个先后或独立的模块，而是让它们\textbf{共享同一骨干网络和同一训练目标}。梯度流动从“单向或受控回流”变为\textbf{联合优化}，信息依赖也达到最高：预测不再是动作的外部条件，而是与动作在同一个生成过程中共同成形。其判别标准是：\textbf{世界预测和动作生成共享同一骨干网络，并在同一训练目标下联合优化}。在这一标准下，UWM 可以单独当作视频预测器和前向动力学模型，WorldVLA 也会输出未来图像。根据联合生成的具体机制，2025—2026 年的统一架构可以细分为三条子路线：\textbf{自回归联合}、\textbf{扩散联合}和\textbf{共享词表联合}，图~\ref{fig:unified-three} 给出三条子路线在误差传播与分离机制上的结构差异。
+
+\textbf{自回归联合}的代表是 WorldVLA（2025）\cite{worldvla2025}。它将 VLA 和世界模型统一在单个自回归框架中：图像、文本、动作都作为 token 序列的组成部分，世界模型预测未来图像以学习环境的底层物理，动作模型基于图像观测生成后续动作\cite{worldvla2025}。二者的相互增强是这一设计的核心主张：世界模型通过动作条件化的未来预测提升动作生成，动作模型通过视觉理解反过来辅助世界模型的视觉生成\cite{worldvla2025}。
+
+但自回归联合暴露了一个固有困难：\textbf{动作序列的自回归生成会累积误差}。WorldVLA 的作者明确指出，早期动作的预测错误会传播到后续动作，导致性能退化\cite{worldvla2025}。其解决方案是一种\textbf{动作注意力掩码}：在当前动作生成时，选择性地遮蔽先前的动作 token，使当前动作只依赖文本和视觉输入，而不直接依赖可能已经错误的动作历史\cite{worldvla2025}。这一设计揭示了统一架构的一个深层张力：联合生成提供了最紧密的耦合，但自回归的因果结构会把预测误差转化为动作误差，需要用架构层面的掩码机制来阻断误差传播。掩码本质上是在统一内部人为引入一个\textbf{受控的信息屏障}，以恢复部分顺序架构的稳定性。
+
+\textbf{扩散联合}的代表是 UWM（RSS 2025）\cite{uwm2025}。它不在离散 token 空间自回归，而是在连续扩散空间中联合建模。UWM 在统一 Transformer 架构中集成动作扩散过程和视频扩散过程，用\textbf{独立的扩散时间步} $\tau_a$ 和 $\tau_v$ 分别控制每个模态（其中 $\tau=0$ 表示无噪声观测，$\tau=T$ 表示纯噪声）\cite{uwm2025}。通过设置不同的 $(\tau_a,\tau_v)$，同一个 UWM 可以灵活地表现为策略（去噪 $\tau_a$、$\tau_v=T$，即忽略未来视频）、前向动力学（$\tau_a=0$、去噪 $\tau_v$）、逆动力学（去噪 $\tau_a$、$\tau_v=0$，即给定干净未来视频反推动作）、视频预测器（$\tau_a=T$、去噪 $\tau_v$）或联合视频—动作生成器（同时去噪 $\tau_a$ 与 $\tau_v$）\cite{uwm2025}。
+
+UWM 的设计判断是：统一架构的价值不仅在于“联合”，更在于\textbf{用一个共享骨干覆盖多种推理模式}，从而让不同来源、不同标注程度的数据都能为同一个模型做出贡献。其核心优势在于能够利用大规模\textbf{无动作标注的视频数据}进行预训练：将 $\tau_v$ 设为随机、$\tau_a$ 设为完全噪声，模型就在学习视频动力学，而不需要动作标签\cite{uwm2025}。UWM 在仿真和真实实验中的结果表明，这种预训练方式产生的策略比纯模仿学习更具泛化性和鲁棒性\cite{uwm2025}。与自回归统一的“单一生成过程”思路形成对比：UWM 的统一是“共享表征 + 独立噪声调度”的统一，独立时间步本身就是一种在统一内部保留的\textbf{结构性分离}。
+
+\textbf{共享词表联合}的代表是 UniVLA（ICLR 2026）\cite{univla2026}。它将视觉、语言和动作全部离散化为\textbf{共享词表}中的 token，用单个自回归 Transformer 交错建模观测—动作序列\cite{univla2026}。UniVLA 的关键设计不在于 token 化本身，而在于它的\textbf{训练目标安排}：UniVLA 使用 62.2 万条视频。世界模型后训练阶段不使用动作标注；论文表 8 中，多数数据集同时带有文本、视频和动作，只有 SSV2 没有动作。模型从这些视频中吸收因果动力学，然后再迁移到下游策略学习\cite{univla2026}。在 LIBERO 上，UniVLA 达到 \textbf{95.5\%} 的平均成功率，超过 $\pi_0$-FAST 的 85.5\%\cite{univla2026}。UniVLA 的定位被作者概括为“动作是一等模态”：动作不是从视觉表征中“解码”出来的附属品，而是与视觉、语言在同一 token 空间中参与联合建模的平等信号\cite{univla2026}。这一后训练阶段不使用动作标注，本质上是在统一架构的训练流程中人为划出一个\textbf{顺序式的后训练阶段}，以数据效率换取联合建模的收益。这一阶段是微调前的后训练，不是预训练目标。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=1.2cm, minimum height=0.8cm,
+                align=center, font=\scriptsize},
+    shared/.style={rectangle, rounded corners, draw=second, thick,
+                   fill=second!15, minimum width=4.2cm, minimum height=0.8cm,
+                   align=center, font=\scriptsize},
+    arrow/.style={->, thick, black!70},
+    label/.style={font=\scriptsize, align=center, text=black!70}
+  ]
+    % (a) WorldVLA
+    \begin{scope}[xshift=-5cm]
+      \node[font=\bfseries\scriptsize, structurecolor] at (0, 2.5) {(a) WorldVLA};
+      \node[shared] (shared1) at (0, 1.2) {自回归 Transformer};
+      \node[box] (t1) at (-1.4, -0.2) {视觉};
+      \node[box] (t2) at (0, -0.2) {动作};
+      \node[box] (t3) at (1.4, -0.2) {文本};
+      \draw[arrow] (shared1.south -| t1) -- (t1);
+      \draw[arrow] (shared1.south -| t2) -- (t2);
+      \draw[arrow] (shared1.south -| t3) -- (t3);
+      \node[label, below=0.1cm of t2, text=red!70] {动作掩码\\（阻断误差）};
+    \end{scope}
+
+    % (b) UWM
+    \begin{scope}[xshift=0cm]
+      \node[font=\bfseries\scriptsize, structurecolor] at (0, 2.5) {(b) UWM};
+      \node[shared] (shared2) at (0, 1.2) {共享 Transformer};
+      \node[box] (v2) at (-1.2, -0.2) {视频流 \(\tau_v\)};
+      \node[box] (a2) at (1.2, -0.2) {动作流 \(\tau_a\)};
+      \draw[arrow] (shared2.south -| v2) -- (v2);
+      \draw[arrow] (shared2.south -| a2) -- (a2);
+      \node[label, below=0.1cm of v2] {\(\tau_a=T\)\\无动作预训练};
+      \node[label, below=0.1cm of a2] {$\tau_v=T$\\退化为策略};
+    \end{scope}
+
+    % (c) UniVLA
+    \begin{scope}[xshift=5cm]
+      \node[font=\bfseries\scriptsize, structurecolor] at (0, 2.5) {(c) UniVLA};
+      \node[shared] (shared3) at (0, 1.2) {自回归 Transformer};
+      \node[box, minimum width=4.2cm] (vocab) at (0, -0.2) {视觉 + 动作 + 语言共享词表};
+      \draw[arrow] (shared3.south) -- (vocab);
+      \node[label, below=0.1cm of vocab] {62.2 万条视频\\后训练阶段不用动作标注};
+    \end{scope}
+  \end{tikzpicture}}
+  \caption{统一架构的三条子路线。三条路线均共享骨干并联合优化，但通过不同机制在内部引入受控的分离：(a) 动作注意力掩码、(b) 独立扩散时间步、(c) 微调前、不使用动作标注的视频后训练。}
+  \label{fig:unified-three}
+\end{figure}
+
+将三条子路线并置，统一架构的共同特征是：\textbf{共享骨干，联合训练}。三条路线各自用不同的机制在统一内部引入\textbf{受控的分离}（图~\ref{fig:unified-three}）：WorldVLA 的动作注意力掩码阻断误差传播，UWM 的独立时间步调度允许单模态推理，UniVLA 在后训练阶段不使用动作标注，把“世界模型目标”作为一个独立的后训练阶段。这些机制说明，统一架构并不是简单地“把两个模块塞进一个网络”，而是在共享骨干的前提下，仍然需要某种结构性的分离来维持训练稳定性和数据效率。
+
+\begin{definition}[统一架构的判别标准] \label{def:unified-fusion}
+世界预测和动作生成共享同一骨干网络，并在同一训练目标下联合优化。自回归统一（WorldVLA 的动作注意力掩码\cite{worldvla2025}）、扩散统一（UWM 的独立模态时间步\cite{uwm2025}）和共享词表统一（UniVLA 后训练阶段不使用动作标注\cite{univla2026}）是三种不同的实现机制。三者的共同特征是：耦合性最高，可审计性最低，各自需要在统一内部引入受控的分离来维持稳定性。
+\end{definition}
+
+\subsection{三种范式的权衡：耦合性与可审计性}
+
+将三种范式并置，可以看到耦合性升高时，可审计性随之下降（图~\ref{fig:fusion-tradeoff}）。横轴是\textbf{耦合性}：预测与动作在训练和推理中结合得有多紧。纵轴是\textbf{可审计性}：外部能否单独观察、验证或干预世界模型的预测。图中的低、中、高只表示相对位置。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+  box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+              fill=structurecolor!10, minimum width=2.35cm, minimum height=1.05cm,
+              align=center, font=\footnotesize},
+  axis/.style={->, thick, black!65}
+]
+  \draw[axis] (0,0) -- (7.4,0) node[right, font=\footnotesize] {耦合性};
+  \draw[axis] (0,0) -- (0,5.35) node[above, font=\footnotesize] {可审计性};
+  \foreach \x/\t in {1.65/低, 3.75/中, 5.85/高} {
+    \draw[black!65] (\x,0.08) -- (\x,-0.08);
+    \node[font=\scriptsize, below] at (\x,-0.08) {\t};
+  }
+  \foreach \y/\t in {4.15/高, 2.55/中, 1.05/低} {
+    \draw[black!65] (0.08,\y) -- (-0.08,\y);
+    \node[font=\scriptsize, left] at (-0.08,\y) {\t};
+  }
+
+  \node[box, fill=third!15] (mod) at (1.65,4.15) {\textbf{模块化}\\DreamGen};
+  \node[box, fill=second!15] (seq) at (3.75,2.55) {\textbf{顺序}\\PLaW-VLA, DIAL};
+  \node[box, fill=structurecolor!20, minimum width=2.55cm] (uni) at (5.85,1.05) {\textbf{统一}\\WorldVLA 等};
+
+  \node[font=\scriptsize, text=black!65, align=left, anchor=west] at (0.35,1.45) {耦合性升高，\\可审计性下降};
+\end{tikzpicture}}
+  \caption{模块化、顺序与统一范式的权衡示意。横轴和纵轴只标低、中、高，位置表示相对高低。模块化的耦合性低、可审计性高；顺序范式居中；统一范式耦合性高、可审计性低。DreamGen 的预测完全可见但无梯度耦合；PLaW-VLA/DIAL 的预测部分可见；WorldVLA/UWM/UniVLA 共享骨干并联合训练。UWM 可以单独当作视频预测器。}
+  \label{fig:fusion-tradeoff}
+\end{figure}
+
+模块化架构（DreamGen）位于可审计性最高、耦合性最低的一端：预测完全作为数据暴露，可以离线检查，但与动作生成没有任何运行时耦合\cite{dreamgen2025}。顺序架构（PLaW-VLA、DIAL）位于中间：预测以条件或潜在瓶颈的形式进入推理，可以被观察和检查，但动作不能反向改变已经生成的预测\cite{plawvla2026,dial2026}。统一架构（WorldVLA、UWM、UniVLA）位于耦合性最高的一端：世界预测和动作生成共享同一骨干网络，并联合训练。UWM 可以单独当作视频预测器，WorldVLA 也会输出未来图像\cite{worldvla2025,uwm2025,univla2026}。
+
+这一权衡解释了为什么 2025—2026 年的系统\textbf{不再严格属于某一极}，而是在谱系上移动。当前的一个显著趋势是：三大范式之间正在出现“边界模糊”：集成式 VLA 策略加入预测性推理的痕迹，显式规划器加入学习到的逆动力学和闭环校正。PLaW-VLA 的轻量潜在世界模型和 DIAL 的可微瓶颈，本质上都是在顺序架构内部引入“近似统一”的耦合，同时保留预测作为可观察的条件；WorldVLA 的动作掩码和 UniVLA 的无动作后训练，则是在统一架构内部引入“近似顺序”的分离，以恢复训练稳定性或数据效率。
+
+从本章的叙事看，第~10.4 节的 VLA 分属不同架构。$\pi_0$ 以 VLM 为骨干，并接上流匹配动作专家。GR00T N1 采用双系统，System-1 是扩散 DiT，负责输出动作。UniVLA 把视觉、语言和动作放进共享词表，做联合生成。
+
+\section{视觉-语言-动作模型 VLA 的系列演进}
+
+第~10.3 节从架构耦合角度讨论了世界模型与策略的三种融合范式。本节转向具身基础模型的一条具体主线：视觉-语言-动作模型（Vision-Language-Action, VLA）。VLA 的核心定义是：\textbf{以视觉观测和自然语言指令为输入，直接输出机器人可执行动作}。与经典模块化管线（感知→语言理解→规划→控制）不同，VLA 将这四个环节压缩进一个统一的可训练模型，从而获得端到端的语义泛化和跨任务迁移能力。
+
+理解 VLA 的关键不在于逐年罗列模型，而在于把握各系列回答的核心问题：RT 系列回答“动作能否被 token 化并复用 VLM 的知识”\cite{brohan2022rt1,brohan2023rt2}；OpenVLA 与 Octo 回答“动作头应该用离散 token 还是连续生成”\cite{kim2024openvla,octo2024}；$\pi$ 系列回答“如何从模仿学习走向从经验中学习”\cite{black2024pi0,pi06recap2025}；GR00T 系列回答“双系统 VLA 如何在人形本体上工程化”\cite{bjorck2025gr00tn1}；Helix 系列回答“频率分层能否从两层扩展为三层”\cite{figure2025helix,figure2026helix02}。2026 年的近期工作则进一步转向“架构选定之后的工程深化”。图~\ref{fig:vla-timeline} 给出了 VLA 系列演进的总体时间线，本节按这一逻辑展开。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+  bar/.style={rectangle, rounded corners=2pt, thick, minimum height=0.68cm,
+              align=center, font=\scriptsize, inner sep=1.5pt},
+  axis/.style={->, thick, structurecolor}
+]
+  \node[font=\footnotesize, anchor=east] at (2.55, 2.70) {RT 系列};
+  \node[bar, draw=structurecolor, fill=structurecolor!12, minimum width=4.4cm, anchor=west] at (3.15, 2.70) {2022--2024};
+  \node[font=\scriptsize, text=structurecolor, anchor=west] at (7.75, 2.70) {动作 Token 化 / 知识迁移};
+
+  \node[font=\footnotesize, anchor=east] at (2.55, 1.80) {OpenVLA / Octo};
+  \node[bar, draw=second, fill=second!18, minimum width=2.2cm, anchor=west] at (7.55, 1.80) {2024};
+  \node[font=\scriptsize, text=second!80!black, anchor=west] at (9.95, 1.80) {开源基座 / 连续生成};
+
+  \node[font=\footnotesize, anchor=east] at (2.55, 0.90) {\(\pi\) 系列};
+  \node[bar, draw=third!80!black, fill=third!16, minimum width=4.4cm, anchor=west] at (7.55, 0.90) {2024--2026};
+  \node[font=\scriptsize, text=third!60!black, anchor=west] at (12.15, 0.90) {流匹配 / RL 后训练};
+
+  \node[font=\footnotesize, anchor=east] at (2.55, 0.00) {GR00T / Helix};
+  \node[bar, draw=red!70!black, fill=red!12, minimum width=2.2cm, anchor=west] at (9.75, 0.00) {2025--2026};
+  \node[font=\scriptsize, text=red!70!black, anchor=west] at (12.15, 0.00) {双系统 / 三层栈};
+
+  \draw[axis] (3.15,-0.70) -- (14.55,-0.70);
+  \foreach \x/\year in {3.15/2022, 5.35/2023, 7.55/2024, 9.75/2025, 11.95/2026} {
+    \draw[thick, structurecolor] (\x,-0.58) -- (\x,-0.82);
+    \node[font=\scriptsize, below] at (\x,-0.84) {\year};
+  }
+\end{tikzpicture}}
+  \caption{VLA 系列演进时间线。横条按年份对齐：RT 系列覆盖 2022--2024，OpenVLA 与 Octo 落在 2024，\(\pi\) 系列覆盖 2024--2026，GR00T 与 Helix 覆盖 2025--2026。各系列回答的问题依次是动作 token 化、开源基座与连续生成、流匹配与 RL 后训练，以及双系统与三层频率栈。}
+  \label{fig:vla-timeline}
+\end{figure}
+
+\subsection{RT 系列：动作 token 化与大规模知识迁移}
+
+RT 系列（Robotic Transformer）是 VLA 范式的奠基者。它的核心判别性设计是：\textbf{将连续动作离散化为 token，使机器人控制复用语言模型的自回归序列生成能力}。这一选择使 VLA 可以直接继承 VLM 的预训练权重和推理能力，而不需要为动作单独设计生成头。
+
+\textbf{RT-1}（2022）是较早把 Transformer 用于大规模真实机器人控制的工作之一。它使用 EfficientNet-B3 作为视觉编码器、Universal Sentence Encoder 作为语言编码器，将 11 维动作逐维离散为 256 个区间：前 10 维是手臂 7 维与底盘 3 维，第 11 维是在控制手臂、控制底盘和终止三种模式之间切换的离散量。参数量约 3500 万\cite{brohan2022rt1}。RT-1 在 17 个月、13 台机器人、约 13 万条轨迹、700+ 任务上训练，首次证明了“Transformer + 大规模数据”可以实现机器人策略的强泛化。
+
+\textbf{RT-2}（2023）的核心贡献是 \textbf{VLM 知识迁移}。它把连续动作离散成 token，与视觉、语言 token 一起做自回归预测。骨干包括 PaLI-X 5B、PaLI-X 55B 和 PaLM-E 12B。RT-2-PaLI-X-55B 在已见任务上成功率为 91\%。未见情形按物体、背景、环境各分容易与困难两类：未见物体为 70\% 与 62\%，未见背景为 96\% 与 48\%，未见环境为 63\% 与 35\%。六类未见情形的平均成功率为 62\%\cite{brohan2023rt2}。
+
+\textbf{RT-X}（2023---2024）将问题从“单机器人上的 VLA”推进到“跨本体的 VLA”。RT-1-X 和 RT-2-X 在 Open X-Embodiment（22 种机器人、约 100 万条轨迹）上联合训练，验证了跨机器人技能迁移的可行性\cite{oneill2024openx}。
+
+\begin{definition}[RT 系列的核心判别] \label{def:rt-series}
+RT 系列以\textbf{离散动作 token + 自回归 Transformer}为核心。动作被分箱为 token 后，与视觉、语言 token 在同一序列中预测；VLM 的知识通过 co-fine-tuning 迁移到控制任务。这一范式的优势是架构简洁、可复用语言模型基础设施；代价是量化精度损失和自回归推理的延迟\cite{brohan2022rt1,brohan2023rt2}。
+\end{definition}
+
+\subsection{OpenVLA 与 Octo：开源基座与连续动作头的分岔}
+
+RT 系列之后，VLA 研究沿着两条互补的路线展开：一条是\textbf{开源可复现基座}，另一条是\textbf{连续动作生成}。OpenVLA 代表前者，Octo 代表后者。图~\ref{fig:vla-action-heads} 直观对比了这两条路线与 $\pi$ 系列后续引入的流匹配。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.2cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    head/.style={rectangle, rounded corners, draw=second, thick,
+                 fill=second!15, minimum width=2.2cm, minimum height=0.9cm,
+                 align=center, font=\scriptsize},
+    arrow/.style={->, thick, black!60}
+  ]
+    % --- 路线一：离散 Token ---
+    \node[box] (v1) at (0,2.5) {视觉 / 语言};
+    \node[box] (rt) at (0,1) {自回归 Transformer};
+    \node[box] (tok) at (0,-0.5) {离散动作 Token};
+    \node[box] (a1) at (0,-2) {动作};
+    \draw[arrow] (v1) -- (rt);
+    \draw[arrow] (rt) -- (tok);
+    \draw[arrow] (tok) -- (a1);
+    \node[font=\footnotesize, above=0.1cm of v1, text=structurecolor] {(a) RT / OpenVLA};
+
+    % --- 路线二：扩散动作头 ---
+    \node[box] (v2) at (4,2.5) {视觉 / 语言};
+    \node[box] (octo) at (4,1) {Transformer 骨干};
+    \node[head] (diff) at (4,-0.5) {扩散去噪（DDPM，20 步）};
+    \node[box] (a2) at (4,-2) {连续动作块};
+    \draw[arrow] (v2) -- (octo);
+    \draw[arrow] (octo) -- (diff);
+    \draw[arrow] (diff) -- (a2);
+    \node[font=\footnotesize, above=0.1cm of v2, text=second] {(b) Octo};
+
+    % --- 路线三：流匹配动作专家 ---
+    \node[box] (v3) at (8,2.5) {视觉 / 语言};
+    \node[box] (pi) at (8,1) {VLM 骨干};
+    \node[head] (flow) at (8,-0.5) {流匹配（ODE）};
+    \node[box] (a3) at (8,-2) {连续动作块};
+    \draw[arrow] (v3) -- (pi);
+    \draw[arrow] (pi) -- (flow);
+    \draw[arrow] (flow) -- (a3);
+    \node[font=\footnotesize, above=0.1cm of v3, text=second] {(c) $\pi_0$ / $\pi_{0.5}$};
+  \end{tikzpicture}}
+  \caption{动作表示的三种技术路线。(a) 离散动作 token（RT/OpenVLA）；(b) 扩散动作头（Octo）；(c) 流匹配动作专家（$\pi_0$）。}
+  \label{fig:vla-action-heads}
+\end{figure}
+
+\textbf{OpenVLA}（2024，CoRL）是 RT-2 的开源替代方案。它基于 7B 参数的 Prismatic VLM（SigLIP + DINOv2 + Llama 2），在 Open X-Embodiment 上训练，代码以 MIT 许可开源，权重受 Llama Community License 等基座模型条款约束\cite{kim2024openvla}。其贡献在于\textbf{使 VLA 研究从闭源走向可复现}。
+
+\textbf{Octo}（2024，RSS 2024）的核心判别性设计是：\textbf{不做离散 token 分类，而是用扩散模型作为动作头生成连续动作}。Octo 使用 ViT-Base 和 Transformer 骨干（93M 参数），动作头采用扩散生成器，输出连续动作块\cite{octo2024}。这一设计的优势在于：连续动作保留了完整的精度，扩散头能够建模多模态的动作分布。
+
+OpenVLA 与 Octo 的并置揭示了 VLA 动作表示的核心权衡：\textbf{离散 token 复用语言模型的成熟基础设施，连续生成保留动作精度并支持多模态分布}。这一权衡在 $\pi$ 系列中被进一步推向流匹配。
+
+\begin{definition}[OpenVLA 与 Octo 的判别] \label{def:openvla-octo}
+OpenVLA 的核心判别是\textbf{开源可复现的 7B 离散 token VLA}\cite{kim2024openvla}。Octo 的核心判别是\textbf{扩散动作头 + 动作分块}，用连续生成替代离散分类\cite{octo2024}。
+\end{definition}
+
+\subsection{$\pi$ 系列：流匹配、分层泛化与 RL 后训练}
+
+Physical Intelligence 的 $\pi$ 系列是 VLA 演进中最具影响力的系列工作，其代际逻辑可以概括为三次能力扩展：\textbf{动作生成效率}（$\pi_0$）、\textbf{开放世界泛化}（$\pi_{0.5}$）、\textbf{从经验中学习}（$\pi_{0.6}$ / $\pi^*_{0.6}$ / $\pi_{0.7}$）。
+
+\textbf{$\pi_0$}（2024）的核心判别性设计是：\textbf{用流匹配替代扩散模型作为动作专家}。流匹配直接学习从噪声到动作的 ODE 向量场，推理时用 10 步欧拉积分生成动作\cite{black2024pi0}。这一设计使 3.3B 参数的 $\pi_0$ 能够实现 50Hz 的高频控制。
+
+\textbf{$\pi_{0.5}$}（2025）将重心转向\textbf{开放世界泛化}。它引入分层 VLA 结构，增加子任务预测，使模型能够在训练中从未见过的家庭环境中执行长时程任务\cite{black2025pi05}。第一阶段训练中，97.6\% 的样本不是来自家庭场景的移动操作机器人，而是来自其他机器人和网络数据等来源。
+
+\textbf{$\pi_{0.6}$ 与 $\pi^*_{0.6}$}（2025）的转折点是 \textbf{RECAP}。由于流匹配不产生动作的对数概率，标准 RL 无法直接适用。RECAP（RL with Experience \& Corrections via Advantage-conditioned Policies）通过\textbf{优势条件化}，使模型能够从人类演示、策略 rollout 和在线纠正中学习“哪些动作更好”\cite{pi06recap2025}。这一设计让 RL 能够扩展到基础模型规模的策略，在真实家庭中的折叠衣物、装箱和浓缩咖啡等最困难任务上，RECAP 将任务吞吐量翻倍，失败率减半。
+
+\textbf{$\pi_{0.7}$}（2026）是系列的最新迭代。它增加了三项组件：一个 14B 的世界模型，用于\textbf{生成多视角子目标图像}作为 prompt；\textbf{Episode 元数据}控制执行风格；以及关节级与末端两种\textbf{控制模式}\cite{pi07_2026}。$\pi_{0.7}$ 的子目标图像生成本质上是一种 \textbf{Cascaded WAM}：世界模型生成未来子目标，VLA 基于子目标生成动作。
+
+\begin{definition}[$\pi$ 系列的三级跳] \label{def:pi-series}
+\textbf{$\pi_0$：流匹配动作专家}，用 ODE 流替代扩散去噪\cite{black2024pi0}。\textbf{$\pi_{0.5}$：分层泛化}，做子任务分解 + 异构数据 co-training\cite{black2025pi05}。\textbf{$\pi_{0.6}/\pi^*_{0.6}$：RECAP 优势条件化}，在流匹配策略上实现 RL 后训练\cite{pi06recap2025}。$\pi_{0.7}$ 在此基础上增加子目标图像生成\cite{pi07_2026}。
+\end{definition}
+
+\subsection{GR00T 系列：双系统 VLA 的人形工程化}
+
+NVIDIA 的 GR00T 系列是 2025---2026 年迭代最密集的开源人形 VLA 系列。其代际逻辑不同于 $\pi$ 系列：GR00T 的架构骨架（双系统 S2 VLM + S1 DiT 动作头 + 交叉注意力）从 N1 到 N1.7 基本保持不变，变化集中在 \textbf{VLM 骨干的选择、VLM→DiT 的连接细节和训练配方}上。
+
+\textbf{GR00T N1}（2025 年 3 月）确立了双系统骨架：System-2 基于 Eagle-2 VLM，System-1 基于扩散 Transformer（DiT），两者通过交叉注意力连接\cite{bjorck2025gr00tn1}。\textbf{N1.5}（2025 年 6 月）的关键变化是 \textbf{FLARE 辅助损失}和从人类视频中学习的能力\cite{gr00tn15_2025}。\textbf{N1.6}（2025 年 12 月 15 日）将 DiT 规模翻倍到 32 层，扩展了任务覆盖\cite{gr00tn16_2025}。\textbf{N1.7}（2026 年 4 月）以 Apache-2.0 开放代码，权重使用 NVIDIA Open Model License，将 VLM 骨干升级为 Cosmos-Reason2-2B，核心变化在于 \textbf{VLM 侧的推理能力增强}\cite{gr00tn17_2026}。
+
+\begin{definition}[GR00T 系列的判别] \label{def:gr00t-series}
+GR00T 系列的核心判别是\textbf{双系统 VLA 的工程化迭代}：S2（VLM）负责语义理解，S1（DiT）负责动作生成。N1.7 的代码采用 Apache-2.0、权重采用 NVIDIA Open Model License，是该系列从研究原型走向可部署版本的一步\cite{gr00tn17_2026}。
+\end{definition}
+
+\subsection{双系统架构：VLA 的频率分层与协同机制}
+
+双系统架构（Dual-System Architecture）是 VLA 演进中一条独立且至关重要的工程支线。它并非简单的模型堆叠，而是为了解决一个根本矛盾：\textbf{语义推理需要大模型和海量常识，而底层控制需要高频响应和毫秒级延迟}。将这两个目标强行塞入同一个 Transformer 并同步运行，在当前的硬件条件下是不现实的。
+
+这一设计有着深厚的认知科学渊源。心理学家 Daniel Kahneman 在《思考，快与慢》中提出，人类认知包含两个系统：\textbf{系统 1（快思考）}是直觉的、自动的、低能耗的，负责日常的熟练动作（如骑自行车、抓取水杯）；\textbf{系统 2（慢思考）}是审慎的、逻辑的、高能耗的，负责复杂推理和长时规划（如规划旅行路线、计算数学题）。具身智能的 VLA 设计直接借用了这一隐喻，将模型解耦为运行频率和职责截然不同的两个子系统（图~\ref{fig:dual-system-arch}）。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.4cm, minimum height=1.2cm,
+                align=center, font=\footnotesize},
+    slow/.style={rectangle, rounded corners, draw=orange!80!black, thick,
+                 fill=orange!10, minimum width=4.2cm, minimum height=1.2cm,
+                 align=center, font=\footnotesize},
+    fast/.style={rectangle, rounded corners, draw=blue!80!black, thick,
+                 fill=blue!10, minimum width=4.2cm, minimum height=1.2cm,
+                 align=center, font=\footnotesize},
+    mid/.style={rectangle, rounded corners, draw=gray!80!black, thick,
+                fill=gray!10, minimum width=4.2cm, minimum height=1.0cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, black!60},
+    label/.style={font=\scriptsize, align=center, text=black!70, fill=white, inner sep=2pt}
+  ]
+    % 输入
+    \node[box] (input) at (-1.5, 0) {视觉观测 + \\ 语言指令};
+    
+    % 系统2
+    \node[slow] (sys2) at (5, 2.4) {\textbf{系统 2（慢系统）}\\ VLM / 语义理解与规划};
+    \node[font=\scriptsize, above=0.1cm of sys2] {运行频率：$<$ 10Hz};
+    
+    % 通信中间件
+    \node[mid] (mid) at (5, 0) {交叉注意力 / 隐状态 / 子目标};
+    
+    % 系统1
+    \node[fast] (sys1) at (5, -2.4) {\textbf{系统 1（快系统）}\\ 动作专家 / 流匹配控制};
+    \node[font=\scriptsize, below=0.1cm of sys1] {运行频率：50--200Hz};
+
+    % 输出
+    \node[box] (output) at (10, -2.4) {动作序列\\ (Action Chunk)};
+
+    % 连接：走外侧，避免穿过任何节点
+    \draw[arrow] (input.north) |- node[pos=0.75, above, label] {异步更新} (sys2.west);
+    \draw[arrow] (input.south) |- node[pos=0.75, below, label] {实时观测} (sys1.west);
+    
+    % 主纵向信息流
+    \draw[arrow] (sys2) -- (mid);
+    \draw[arrow] (mid) -- (sys1);
+    
+    % 输出
+    \draw[arrow] (sys1.east) -- (output.west);
+  \end{tikzpicture}}
+  \caption{双系统 VLA 架构。系统 2（VLM）负责低频的语义理解与任务分解，输出的隐状态或子目标通过交叉注意力传递给系统 1；系统 1 结合高频的实时观测生成动作块。}
+  \label{fig:dual-system-arch}
+\end{figure}
+
+\begin{definition}[双系统 VLA 的分工] \label{def:dual-system-vla}
+双系统 VLA 将模型分解为两个异步运行的子系统：
+\begin{itemize}
+  \item \textbf{系统 2（慢系统，System-2）}：基于预训练的视觉-语言模型（VLM），参数量通常在数十亿级别（如 3B--7B），运行频率低于 10Hz。它负责理解自然语言指令、解析场景中的物体与空间关系、进行长时程任务分解，并输出\textbf{中间规划表示}（如子任务文本、潜在意图向量或子目标图像）。
+  \item \textbf{系统 1（快系统，System-1）}：基于扩散模型（Diffusion）或流匹配（Flow Matching）的动作专家，参数量通常在数亿级别（如 300M--800M），运行频率在 50--200Hz。它以系统 2 的中间表示为条件，结合实时的视觉观测和本体感受，生成高频、平滑的底层电机指令。
+\end{itemize}
+\end{definition}
+
+\textbf{为什么要这样设计？} 从计算复杂度来看，System-2 的 VLM 推理由于需要经过巨大的参数矩阵，单次前向传播的延迟通常在几十到几百毫秒；而如果让这样一个大模型直接高频输出 100Hz 的控制指令，不仅算力开销无法承受，而且指令序列会充满抖动。System-1 则通过小型化的扩散模型，将“慢思考”留下的子目标与实时感知结合，填补了高频控制的需求缺口。
+
+\textbf{耦合机制：两个系统如何通信？} 双系统的核心难点在于 System-2 的输出如何恰到好处地约束 System-1。目前主流有三种方式：
+\begin{enumerate}
+  \item \textbf{交叉注意力（Cross-Attention）}：System-2 在运行后，将其最后一层的 KV 缓存（Key-Value Cache）传递给 System-1。System-1 的每一层去噪网络中，通过交叉注意力机制读取这些包含了丰富语义和空间信息的特征。GR00T N1 的双系统骨架正是基于这种设计，它允许 System-1 在每次生成动作块时都能“看到”最新的慢系统语义。
+  \item \textbf{动作专家（Action Expert）}：System-2 的 VLM 负责处理语言和图像，而 System-1 作为一个独立的流匹配网络，通过共享注意力层与 VLM 交互。$\pi_0$ 架构是这种设计的典型代表：动作专家与 VLM 共享注意力。推理时先对观测前缀做一次前向并缓存 KV，再对动作 token 做 10 步欧拉积分；每一步动作 token 都通过共享注意力读取缓存的前缀特征。
+  \item \textbf{子目标图像（Subgoal Images）}：System-2 直接调用一个小型世界模型生成一张“几秒钟后应该达到的画面”，System-1 将这张图像作为目标进行低层控制。$\pi_{0.7}$ 引入的 14B BAGEL 子目标生成器就是这一路线的实例，它极大地增强了对复杂空间操作（如打开微波炉门）的指令消歧能力。
+\end{enumerate}
+
+\textbf{演进：从两层到三层频率栈}。随着人形机器人的引入，双系统架构面临新的挑战：人形机器人的底层平衡控制不仅需要高频，而且需要极低延迟（否则容易摔倒）。2026 年的 \textbf{Helix 02} 将架构从两层进一步拆解为三层（图~\ref{fig:helix-tiers}）：
+\begin{itemize}
+  \item \textbf{系统 2}：基于 VLM 的高层语义推理与场景理解（低频）；
+  \item \textbf{系统 1}：以 \textbf{200Hz} 运行的视觉运动策略，负责将视觉感知转化为全身协调的运动指令；
+  \item \textbf{系统 0}：以 \textbf{1kHz} 运行的底层神经先验（Neural Prior），负责全身平衡、反射动作和关节级协调。
+\end{itemize}
+Helix 02 在同一套系统中联合这三层。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    layer/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                  fill=structurecolor!10, minimum width=8.5cm, minimum height=1cm,
+                  align=center, font=\footnotesize},
+    s2/.style={rectangle, rounded corners, draw=second, thick,
+               fill=second!15, minimum width=8.5cm, minimum height=1cm,
+               align=center, font=\footnotesize},
+    s0/.style={rectangle, rounded corners, draw=third, thick,
+               fill=third!15, minimum width=8.5cm, minimum height=1cm,
+               align=center, font=\footnotesize},
+    arrow/.style={->, thick, black!70}
+  ]
+    \node[s2] (sys2) at (0,3.8) {\textbf{系统 2（VLM，低频）}：自然语言指令解析、长时程任务分解};
+    \node[layer] (sys1) at (0,1.9) {\textbf{系统 1（200Hz，视觉-运动）}：多视角视觉处理、全身运动指令生成};
+    \node[s0] (sys0) at (0,0) {\textbf{系统 0（1kHz，底层反射）}：关节级平衡、底层本能与力矩控制};
+    
+    \draw[arrow] (sys2) -- node[right, font=\scriptsize] {潜在规划 / 子目标} (sys1);
+    \draw[arrow] (sys1) -- node[right, font=\scriptsize] {全身关节轨迹} (sys0);
+    
+    \draw[decorate, decoration={brace, amplitude=8pt}, thick, structurecolor]
+      (4.55, 4.55) -- (4.55, -0.75) node[midway, right=0.3cm, font=\scriptsize, align=center, text=structurecolor] {语义—运动—反射\\三级频率栈};
+  \end{tikzpicture}}
+  \caption{Helix 02 的三层频率栈。系统 2（VLM）负责语义推理，系统 1 以 200Hz 生成全身运动指令，系统 0 以 1kHz 运行底层平衡与反射控制。}
+  \label{fig:helix-tiers}
+\end{figure}
+
+\textbf{双系统的局限与争议。} 双系统是当前常见的工程方案，但它依然存在争议。首先，慢系统与快系统的解耦引入了\textbf{信息瓶颈}：如果系统 2 的输出（如一段文本或一张子目标图）丢掉了任务所需的上下文，系统 1 只能依据这份不完整的输出继续执行。其次，双系统容易产生\textbf{级联误差}：如果系统 2 的规划错了，系统 1 无法挽救这一错误计划。因此，2026 年的一些前沿工作开始尝试将两个系统重新融合，例如 GenieReasoner 用 FACT 把连续动作收成离散码，与推理数据在同一自回归框架中联合训练；推理时先生成动作码，再由流匹配解码器还原连续动作。
+
+\subsection{2026 年的近期进展：四条技术脉络}
+
+2026 年的 VLA 研究呈现出明显的“分层深化”特征：基础架构的竞争（离散 token 还是流匹配）已基本收敛，前沿工作集中在四个更具体的瓶颈上（图~\ref{fig:vla-2026-trends}）。
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=3cm, minimum height=1.5cm,
+                align=center, font=\scriptsize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[box, fill=second!15] (c1) at (-2.5, 1.5) {\textbf{推理与控制统一}\\GenieReasoner\\Gemini Robotics};
+    \node[box, fill=third!15] (c2) at (2.5, 1.5) {\textbf{恢复实时闭环}\\$\pi$R$^2$\\Adaptive Chunking};
+    \node[box, fill=red!15] (c3) at (-2.5, -1.5) {\textbf{跨技能模型合并}\\MergeVLA};
+    \node[box, fill=orange!15] (c4) at (2.5, -1.5) {\textbf{开源基座深化}\\OpenVLA-OFT\\Galaxea G0.5};
+    
+    \node[font=\small\bfseries, text=structurecolor] at (0,0) {VLA 工程深化};
+    
+    \draw[arrow] (0,0) -- (c1);
+    \draw[arrow] (0,0) -- (c2);
+    \draw[arrow] (0,0) -- (c3);
+    \draw[arrow] (0,0) -- (c4);
+  \end{tikzpicture}}
+  \caption{2026 年 VLA 的四大技术脉络。基础架构收敛后，前沿工作转向推理统一、闭环恢复、模型合并与开源深化。}
+  \label{fig:vla-2026-trends}
+\end{figure}
+
+\textbf{脉络一：推理能力与高精度控制的统一。}
+2026 年 VLA 的一个核心矛盾是：增强推理能力往往导致动作精度下降。Google DeepMind 的 \textbf{Gemini Robotics 1.5} 强调 reasoning/action pairing\cite{geminirobotics15_2025}。其后发布的 \textbf{Gemini Robotics-ER 1.6} 被定位为机器人的“高层大脑”，负责空间推理、物体计数和任务成功检测，并可以原生调用 VLA 或第三方函数，而不是直接输出动作\cite{geminiroboticser16_2026}。\textbf{GenieReasoner} 则用 FACT 把连续动作收成离散码，与推理在同一自回归框架中联合训练；推理时先生成动作码，再由流匹配解码器还原连续动作\cite{geniereasoner2026}。
+
+\textbf{脉络二：实时闭环：恢复动作分块的“反应性”。}
+动作分块在执行期间是开环的，策略无法对执行中途到达的感官输入做出反应。\textbf{$\pi$R$^2$}（2026）将条件信号拆分为\textbf{快通道}（本体感受）和\textbf{异步更新的慢通道}（视觉-语言特征），并利用\textbf{延迟自适应的流调度}将执行中的动作视为 inpainting 条件，每次调用只做一步去噪。在 GR00T-N1.7 上微调后，闭环重规划频率提升约 4 倍\cite{pi-r2-2026}。同期 \textbf{Adaptive Action Chunking}（CVPR 2026）利用动作熵在推理时动态决定最优块大小\cite{adaptive-chunking-2026}。
+
+\textbf{脉络三：跨技能模型合并与技能复用。}
+将多个微调的 VLA 专家合并成一个统一模型是一条自然路径。但 \textbf{MergeVLA}（CVPR 2026）发现：直接将 LLM 领域的模型合并方法应用于 VLA 专家时，合并后的成功率显著下降，根本原因在于 VLA 的动作空间在不同任务间的分布差异极大，直接合并会导致严重的跨任务冲突。MergeVLA 的解法是在动作空间层面做对齐，先学习一个跨任务的共享动作表征，并通过稀疏激活合并后的 LoRA 参数来缓解跨任务冲突。在 LIBERO 上，MergeVLA 达到 90.2\% 的成功率\cite{mergevla2026}。
+
+\textbf{脉络四：开源基座的持续优化与真实部署。}
+\textbf{OpenVLA-OFT}\cite{openvla-oft-2025} 在第三人称输入下将 LIBERO 平均成功率从 76.5\% 提升到 95.3\%；加入腕部相机和本体感受后达到 97.1\%。核心改动是双向注意力、连续动作回归和动作分块。26 倍吞吐提升来自并行解码与动作分块。\textbf{Galaxea G0.5} 则用短时窗、数秒级的多视角 RGB 和 CoT 推理驱动自回归 VLA，代表了一种“AR + 推理”的折中方案\cite{galaxea-g05-2026}。
+
+\subsection{VLA 模型的核心挑战}
+
+尽管 VLA 系列在架构、数据和训练范式上取得了飞速进展，但当其从实验室基准走向真实世界的复杂任务时，仍然面临四个根本性的核心挑战\cite{li2025embodiedsurvey,kim2024openvla}。
+
+\textbf{挑战一：泛化性与数据效率的悖论。} VLA 虽然在语义泛化上表现优异（如 RT-2 可以理解“已灭绝动物”这样的抽象指令），但在\textbf{物理分布偏移}面前的泛化依然脆弱。光照变化、背景替换、或未见过的物体材质往往导致成功率骤降\cite{kim2024openvla}。要缓解这一问题，通常需要海量的多具身演示数据，而真实机器人数据采集的边际成本极高。$\pi_{0.5}$ 的第一阶段训练中，97.6\% 的样本来自其他机器人和互联网等来源，其余来自家庭场景的移动操作机器人。异构数据间的物理语义对齐仍然是一个开放难题\cite{black2025pi05}。
+
+\textbf{挑战二：长时程任务规划。} 当前主流 VLA（如 RT-2、OpenVLA、$\pi_0$）在本质上仍属于反应式策略（reactive policy），只能处理几秒到几十秒的短期动作序列。当任务跨度拉长到“整理房间”或“组装家具”这样需要数十步甚至数百步的场景时，VLA 难以独立维持全局的任务逻辑。双系统架构（如 GR00T N1 的 System-2）通过引入高层 VLM 进行任务分解来缓解这一问题，但高层 VLM 的规划质量受限于其内在的语言世界知识，往往缺乏对底层物理接触的精确感知。
+
+\textbf{挑战三：实时性与闭环控制的约束。} 具身系统要求毫秒级的闭环响应（通常需要 50---100Hz 甚至更高的控制频率），而拥有数十亿参数的大模型在推理时面临严重的延迟。动作分块（Action Chunking）是目前的标准解法，它将推理频率降至几 Hz，但代价是牺牲了执行过程中的反应性。虽然 2026 年的 $\pi$R$^2$ 等工作通过异步通道和流调度恢复了部分反应性，但如何从根本上平衡大模型的表达力与边缘设备上的实时推理预算，仍是架构级难题\cite{pi-r2-2026}。
+
+\textbf{挑战四：缺乏显式的物理预测与前瞻建模。} 这是 VLA 面临的最深层挑战。无论架构如何演进，VLA 的核心目标依然是寻找映射 $p(a_t \mid o_{\le t}, l)$：给定当前画面和指令后应输出什么动作？它\textbf{没有显式地建模环境的物理演化规律}。当遇到需要反事实推理的场景（“如果我直接松手，杯子会掉到桌面上还是砸到脚？”）时，仅靠反应式的观察-动作映射往往会产生灾难性错误。$\pi_{0.7}$ 引入子目标图像生成、GR00T N1.7 引入推理中间表示，都是在尝试为 VLA 注入前瞻能力，但这仍然是局部补强，尚未改写整体架构。这一根本局限，正是推动范式从 VLA 向 World Action Model（WAM）演进的直接动因：WAM 将未来状态预测本身作为一等输出，使模型在行动前能够在内部预演动作后果\cite{shen2026wamsurvey}。
+
+\subsection{VLA 与 LLM 的决策层融合}
+
+针对上述“长时程规划”与“前瞻缺失”的挑战，VLA 演进中另一条重要的路线是\textbf{与 LLM/VLM 的决策层融合}：LLM 作为高层推理引擎，为 VLA 提供任务分解、常识约束和长时程语义引导。
+
+\textbf{ThinkJEPA}（2026）提出了双时间路径架构：密集 JEPA 分支捕捉细粒度运动，VLM 分支提供长时程上下文，在多个层上注入 JEPA 预测器\cite{zhang2026thinkjepa}。VLA 本身正在从“纯动作模型”演化为“推理 + 预测 + 动作”的复合系统。
+
+\subsection{VLA 的边界：从“有无预测”到“预测如何参与决策”}
+
+第~10.3 节从架构耦合角度讨论了世界模型与策略的融合。第10.4节的 VLA 并不都属于统一架构：$\pi_0$ 是 VLM 骨干加动作专家，GR00T N1 是双系统，UniVLA 才把视觉、语言和动作放进共享词表。2025---2026 年的 VLA 已经把预测性信号写进决策。$\pi_{0.7}$ 的子目标图像、RECAP 的价值优势信号、GR00T N1.7 的推理中间表示，都是预测性信号以条件或辅助形式参与决策的实例。VLA 与 WAM 的边界是：\textbf{VLA 仍然以动作为中心，预测服务于动作；WAM 将未来状态预测本身作为一等输出，使规划器、评估器或下游模块可以直接消费这一预测}\cite{shen2026wamsurvey}。
+
+\section{世界-动作模型 WAM}
+
+第~10.4 节系统梳理了 VLA 的系列演进。但 VLA 面临的根本局限始终未变：它学的是 \(p(a_t \mid o_{\le t}, l)\)，即给定当前观测和指令后该出什么动作，而\textbf{不显式建模“如果我做不同的事，世界会变成什么样”}。2026 年以来，三篇系统性综述（Wang 等人的《World Action Models: The Next Frontier in Embodied AI》\cite{wang2026wamsurvey}、Shen 等人的《World Action Models: A Survey — Dream Less, Act More》\cite{shen2026wamsurvey}、以及 Lu 等人的《World-Action Models for Robot Learning and Control: A Survey》\cite{lu2026wamsurvey}）共同确立了一个独立于 VLA 的新范式：\textbf{世界-动作模型（World Action Model, WAM）}。
+
+本节按以下逻辑展开：第~10.5.1 节给出 WAM 的严格定义并厘清其与相邻概念的边界；第~10.5.2 节与第~10.5.3 节深入剖析 Cascaded 与 Joint 两大架构范式及其代表工作；第~10.5.4 节介绍 2026 年最具颠覆性的“训练时联合、推理时解耦”趋势；第~10.5.5 节分析预测粒度这一独立设计轴；第~10.5.6 节讨论训练数据与动作-状态一致性；三层评测见第~10.6.4 节；开放挑战在第 10.7 节讨论。
+
+\subsection{WAM 的形式化定义与概念边界}
+
+WAM 把未来状态预测纳入动作生成。Cascaded 路线把预测当作前置条件；Joint 路线让预测与动作共同生成。在形式化上，WAM 的起点是\textbf{未来状态与动作的联合分布}。设 \(o\) 为当前观测，\(l\) 为语言指令，\(a\) 为动作，\(s'\) 为未来状态。此处 \(s'\) 不局限于图像，它可以是未来的画面（像素）、隐空间特征、甚至是一个 3D 几何点云。
+
+\begin{itemize}
+  \item \textbf{VLA} 只关注条件概率 \(p(a \mid o, l)\)：不考虑物理演化，直接从观察映射到动作；
+  \item \textbf{纯世界模型} 关注 \(p(s' \mid o, a)\)：以动作为输入，预测未来，但不输出动作；
+  \item \textbf{WAM} 则建模联合分布 \(p(s', a \mid o, l)\)：动作与未来预测相互约束\cite{wang2026wamsurvey}。
+\end{itemize}
+
+\begin{definition}[World Action Model] \label{def:wam}
+World Action Model（WAM）是一种具身基础模型，它建模未来状态和动作的联合分布 \(p(s', a \mid o, l)\)。WAM 必须同时满足两个核心条件。第一，训练目标包含未来状态 \(s'\)，动作与未来状态联合建模。第二，部署时可以输出未来预测和动作；也可以像 Fast-WAM 那样，在推理时切断未来预测，只根据当前观测输出动作，见第 10.5.4 节。训练阶段的未来预测约束动作学习；推理阶段是否显式画出未来，由具体系统决定\cite{wang2026wamsurvey,shen2026wamsurvey}。
+\end{definition}
+
+图~\ref{fig:wam-boundary} 展示了 WAM 的概念交集。WAM 必须同时具备“输出可执行动作”（属于 VLA 的能力）、“在训练中预测未来状态”（属于世界模型的能力）以及“未来预测对动作学习有约束”（属于动作对齐的能力）。推理时是否把未来预测画出来，见第 10.5.4 节的 Fast-WAM。如果一种视频生成模型虽然能生成未来的画面，但无法推导出机器人可执行的关节指令，它仅仅是世界模型或视频生成器，而不是 WAM\cite{shen2026wamsurvey}。
+
+\begin{figure}[!htb]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    vnode/.style={circle, draw=structurecolor, thick, fill=structurecolor!5, minimum size=3.5cm, align=center, font=\footnotesize, inner sep=1pt},
+    intersect/.style={circle, draw=second, thick, fill=second!20, fill opacity=0.3, text opacity=1, minimum size=2.4cm, align=center, font=\footnotesize}
+  ]
+    \node[vnode] (vla) at (0,0) {VLA\\（观测到动作的映射）};
+    \node[vnode] (video) at (4,0) {视频生成\\（生成逼真画面）};
+    \node[vnode] (wm) at (2,3.464) {动作条件\\世界模型\\（以动作预测未来）};
+    
+    \node[intersect] (wam) at (2, 1.15) {\textbf{WAM}\\(联合预测动作与未来)};
+    
+    \node[font=\scriptsize, text=second!80!black] at (2, 0.35) {动作与预测相互约束};
+  \end{tikzpicture}}
+  \caption{WAM 的概念边界。WAM 位于 VLA 的动作输出、视频生成的未来画面，以及动作条件世界模型的未来预测三者交集。}
+  \label{fig:wam-boundary}
+\end{figure}
+
+\subsection{Cascaded WAM：解耦的“先预测、后动作”范式}
+
+Cascaded WAM（级联式）的物理直觉非常接近人类的“三思而后行”：先在脑海（隐空间或显式画面）中描绘出未来的场景，再逆向推理出实现这个场景所需的动作。其联合分布被分解为两步：\(p(s', a \mid o, l) = p(s' \mid o, l) \cdot p(a \mid s', o, l)\)\cite{wang2026wamsurvey}。这一分解先由观测和指令预测未来 \(s'\)，再在给定 \(s'\) 后生成动作 \(a\)。决策型世界模型的转移 \(p(s'\mid o,a)\) 以动作为条件，预测该动作执行后的未来。
+
+根据 \(s'\) 的表示形式，Cascaded WAM 分为两类（图~\ref{fig:cascaded-wam}）：
+\begin{enumerate}
+  \item \textbf{显式级联（Explicit）}：\(s'\) 是可渲染的未来画面。模型先生成完整的未来视频或图像帧，然后通过逆动力学模型（IDM）或光流追踪，从生成的像素中反推动作。代表工作是 \textbf{UniPi}（2023），它将策略重新定义为“文本引导的视频生成”\cite{unipi2023}。
+  \item \textbf{隐式级联（Implicit）}：\(s'\) 是视频生成模型中间层的隐空间特征。模型不需要渲染出具体的像素，只需在噪声去噪到一半时（如 \textbf{mimic-video}）或直接提取中间层特征（如 \textbf{VPP}），利用这些包含丰富物理规律的高维向量来解码动作\cite{mimicvideo2025,vpp2025}。
+\end{enumerate}
+
+\begin{figure}[!htb]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=1.8cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    wm/.style={rectangle, rounded corners, draw=second, thick,
+               fill=second!15, minimum width=1.8cm, minimum height=0.9cm,
+               align=center, font=\scriptsize},
+    arrow/.style={->, thick, black!60},
+    lbl/.style={font=\scriptsize, fill=white, inner sep=1pt}
+  ]
+    % (a) 显式级联
+    \node[font=\bfseries\small, text=structurecolor] at (5.0, 0.95) {(a) 显式级联 (Explicit)};
+    
+    \node[box, minimum width=2.15cm] (o1) at (0, 0) {观测 + 语言};
+    \node[wm, minimum width=2.35cm] (wm1) at (3.15, 0) {世界模型\\(视频扩散)};
+    \node[box, minimum width=2.55cm] (s1) at (6.45, 0) {完整的未来视频};
+    \node[box, minimum width=2.45cm] (a1) at (10.15, 0) {动作 (通过 IDM)};
+    
+    \draw[arrow] (o1) -- (wm1);
+    \draw[arrow] (wm1) -- (s1);
+    \draw[arrow] (s1) -- node[above, lbl] {逆动力学} (a1);
+
+    % (b) 隐式级联
+    \node[font=\bfseries\small, text=structurecolor] at (5.0, -1.25) {(b) 隐式级联 (Implicit)};
+    
+    \node[box, minimum width=2.15cm] (o2) at (0, -2.15) {观测 + 语言};
+    \node[wm, minimum width=2.35cm] (wm2) at (3.15, -2.15) {视频扩散骨干\\(中间层截断)};
+    \node[box, minimum width=2.55cm] (s2) at (6.45, -2.15) {隐空间表征};
+    \node[box, minimum width=2.45cm] (a2) at (10.15, -2.15) {动作头 (MLP/流)};
+    
+    \draw[arrow] (o2) -- (wm2);
+    \draw[arrow] (wm2) -- (s2);
+    \draw[arrow] (s2) -- (a2);
+  \end{tikzpicture}}
+  \caption{Cascaded WAM 的两种子路线。(a) 显式路线生成完整的像素视频，再用逆动力学提取动作；(b) 隐式路线在视频扩散的中间层截断，用隐空间直接驱动动作。}
+  \label{fig:cascaded-wam}
+\end{figure}
+
+Cascaded WAM 的最大优势是\textbf{可审计性}：预测的未来（无论是一张图还是一段特征）是显式存在的，外部系统可以对其进行校验和干预。其劣势在于两步走带来的\textbf{误差累积}，且无法在推理时进行端到端的联合纠错。
+
+\subsection{Joint WAM：联合生成的“端到端”范式}
+
+Joint WAM 放弃了“先想后做”的阶段划分，将世界模型与策略整合进一个单一生成过程。其物理直觉是：\textbf{动作并不是在预测未来之后才得出的，而是与未来的生成在同一个空间（如共享的 Transformer 骨干）中迭代耦合、共同演化出来的}。联合分布写成 \(p(s', a \mid o, l) = \int p(z \mid o, l)\, p(s', a \mid z)\,\mathrm{d}z\)。给定共享变量 \(z\) 后，动作和未来仍由同一个联合因子 \(p(s', a \mid z)\) 生成\cite{wang2026wamsurvey}。与 Cascaded 先分解 \(p(s'\mid o,l)p(a\mid s',o,l)\) 不同，Joint 不把未来先单独生成完毕。
+
+根据生成机制，Joint WAM 分为两条路线（图~\ref{fig:joint-wam}）：
+\begin{enumerate}
+  \item \textbf{自回归联合}：将图像、文本、动作全部转化为离散的 Token。模型在同一个 Transformer 序列中同时预测下一个“图像 Token”和“动作 Token”。代表工作是 \textbf{WorldVLA}，它通过动作注意力掩码，使当前动作不直接依赖可能已经错误的先前动作\cite{worldvla2025}。
+  \item \textbf{扩散联合}：在连续的扩散空间中，视频和动作各自拥有独立的噪声步数（如 \textbf{UWM} 的 \(\tau_v\) 和 \(\tau_a\)），通过共享的注意力层互相引导去噪\cite{uwm2025}。代表性工作 \textbf{DreamZero} 使用 14B 参数骨干，实现了 7Hz 的闭环控制，证明了联合预测未来的巨大泛化能力\cite{ye2026dreamzero}。最新的 \textbf{X-WAM} 进一步将其推进到 4D 空间（RGB-D），并引入了异步去噪（动作以较少步数解码，视频以更多步数生成），在 RoboCasa 上达到 79.2\% 的成功率\cite{guo2026xwam}。
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=1.8cm, minimum height=0.9cm,
+                align=center, font=\scriptsize},
+    head/.style={rectangle, rounded corners, draw=second, thick,
+                 fill=second!15, minimum width=2.8cm, minimum height=1cm,
+                 align=center, font=\scriptsize},
+    arrow/.style={->, thick, black!60, >=Stealth},
+    bus/.style={thick, black!60}
+  ]
+    % (a) 自回归
+    \node[font=\bfseries\small, text=structurecolor] at (-0.3, 2.15) {(a) 自回归联合};
+    \node[box, minimum width=1.7cm] (o1) at (-3.5, 0) {观测};
+    \node[head] (token) at (-0.7, 0) {统一 Token 空间};
+    \node[box, minimum width=2.4cm] (v1) at (3.55, 1.2) {未来图像 Token};
+    \node[box, minimum width=2.4cm] (a1) at (3.55, -1.2) {动作 Token};
+
+    \draw[arrow] (o1) -- (token);
+    \draw[bus] (token.east) -- (1.55, 0);
+    \draw[bus] (1.55, -1.2) -- (1.55, 1.2);
+    \draw[arrow] (1.55, 1.2) -- (v1.west);
+    \draw[arrow] (1.55, -1.2) -- (a1.west);
+
+    % (b) 扩散
+    \node[font=\bfseries\small, text=structurecolor] at (9.55, 2.15) {(b) 扩散联合};
+    \node[box, minimum width=1.7cm] (o2) at (6.35, 0) {观测};
+    \node[head] (diff) at (9.15, 0) {共享骨干};
+    \node[box, minimum width=2.4cm] (v2) at (13.4, 1.2) {视频流 (\(\tau_v\))};
+    \node[box, minimum width=2.4cm] (a2) at (13.4, -1.2) {动作流 (\(\tau_a\))};
+
+    \draw[arrow] (o2) -- (diff);
+    \draw[bus] (diff.east) -- (11.4, 0);
+    \draw[bus] (11.4, -1.2) -- (11.4, 1.2);
+    \draw[arrow] (11.4, 1.2) -- (v2.west);
+    \draw[arrow] (11.4, -1.2) -- (a2.west);
+  \end{tikzpicture}}
+  \caption{Joint WAM 的两条技术路线。(a) 自回归将图像和动作统一为 Token；(b) 扩散在连续空间中用独立时间步联合去噪，共享注意力权重。}
+  \label{fig:joint-wam}
+\end{figure}
+
+\subsection{统一多功能模型：训练时联合，推理时解耦}
+
+Joint WAM 虽然强大，但每次生成动作都要同时执行一遍视频扩散，推理成本极高。2026 年，一种新的工程共识开始形成：\textbf{视频预测的最大价值可能在于训练时塑造强大的世界表征，而非推理时真的把未来画出来}。
+
+\textbf{Fast-WAM}（2026）直接挑战了“WAM 必须在测试时想象未来”的常识。实验发现，如果在训练时保留视频联合建模，但在推理时直接切断未来预测、只输出动作，任务成功率几乎不受影响。Fast-WAM 的推理延迟为 \textbf{190ms}；对照变体 Fast-WAM-IDM 为 810ms。Fast-WAM 比现有想象后执行 WAM 快 4 倍以上\cite{fastwam2026}。同期，\textbf{GigaWorld-Policy} 提出了“以动作为中心”的训练法，推理时只解码动作，比基线模型快 9 倍\cite{gigaworldpolicy2026}。这一趋势表明，WAM 正从推理成本很高的大模型，向“训练重、推理轻”的实用化方向演进。
+
+\subsection{预测粒度：WAM 的独立设计轴}
+
+Shen 等人的工作作出了一个关键区分：除了问“怎么联合”之外，还要问“联合预测的到底是什么”。WAM 并不需要预测完整的像素未来，只要保留控制所需的关键信息即可（图~\ref{fig:wam-substrates}）。
+
+\begin{enumerate}
+  \item \textbf{像素基底}：生成完整 RGB 视频（如 UniPi），信息最全但最慢；
+  \item \textbf{特征基底}：在 DINO、V-JEPA 等预训练特征空间预测（如 VPP），抛弃纹理，保留语义；
+  \item \textbf{几何基元基底}：预测 3D 点云、深度图或轨迹场（如 4D-WAM），直接编码物理空间信息\cite{4dwam2026}；
+  \item \textbf{可供性图基底}：预测机器人能做什么的热力图，适合纯操作任务；
+  \item \textbf{无显式未来}：Fast-WAM 代表的路线，训练时有预测，推理时无输出。
+\end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum height=0.9cm,
+                text width=7.6cm, align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor, >=Stealth}
+  ]
+    \node[box, fill=third!15] (s1) at (0, 3) {\textbf{像素基底}（RGB 视频）：如 UniPi};
+    \node[box, fill=second!15] (s2) at (0, 1.5) {\textbf{特征基底}（DINO、JEPA）：抛弃纹理保留语义（如 VPP）};
+    \node[box, fill=orange!15] (s3) at (0, 0) {\textbf{几何基元基底}（点云、深度、轨迹）：如 4D-WAM / X-WAM};
+    \node[box, fill=gray!15] (s4) at (0, -1.5) {\textbf{可供性图基底}：预测动作相互作用热力图};
+    \node[box, fill=red!15] (s5) at (0, -3) {\textbf{无显式未来}：训练有监督，推理不生成（Fast-WAM）};
+    
+    \draw[arrow] (5.2, 3.5) -- (5.2, -3.5);
+    \node[font=\small\bfseries, text=structurecolor, text width=2cm, align=center] at (6.5, 0) {预测粒度逐渐变粗\\推理成本逐渐降低};
+  \end{tikzpicture}}
+  \caption{WAM 的五类预测基底。核心设计逻辑是：只为控制保留最关键的信息，丢弃无用的像素细节。}
+  \label{fig:wam-substrates}
+\end{figure}
+
+\subsection{训练数据与评测协议}
+
+在训练数据上，WAM 极度依赖多源数据的混合\cite{wang2026wamsurvey}。除了传统的机器人遥操作数据（质量高但昂贵）和仿真数据，\textbf{大规模第一人称人类视频}（如 Ego4D）正成为预训练的关键。因为人类视频虽然缺乏动作标签，但蕴含着丰富的物理常识。\textbf{DreamZero} 证明了在带动作的 AgiBot 遥操作数据上预训练，再用约 30 分钟新本体 play data 做适应，就能实现强大的跨本体泛化\cite{ye2026dreamzero}。
+
+在评测上，传统的开环指标（如生成视频的 PSNR/FVD）远远不够。本书把下面这项诊断称为\textbf{动作-状态一致性}：模型预测出的“未来状态”与模型输出的“动作”之间是否自洽。例如，如果动作是“向左转”，但预测的未来画面中相机却向右移，这就说明动作与预测未来不一致\cite{shen2026wamsurvey}。
+
+\begin{remark}
+“动作-状态一致性”本质上是第2章模型偏差在生成式 WAM 中的度量。如果一致性极低，说明动作与预测未来不一致。在闭环执行时，这种脱节会引发\textbf{动作-观测错位}：机械臂执行了向左动作，但预测画面是向右，闭环反馈随之失效。本章小结把动作-观测错位列为具身模型的核心失败模式，诊断指标包括动作-状态一致性、闭环碰撞率与仿真-真实转移落差。
+\end{remark}
+
+
+\section{具身世界模型的训练范式与评测}
+
+第~10.5 节从架构层面剖析了世界-动作模型（WAM）的设计空间。本节将视角转向工程实践，回答两个核心问题：具身世界模型（EWM）是如何被\textbf{训练}出来的？我们如何\textbf{评测}它是否真的“有用”，而非仅仅是“好看”？
+
+本节按以下逻辑展开：第~10.6.1 节介绍多源异构的训练数据生态（数据金字塔）；第~10.6.2 节讲清核心训练目标与损失函数的设计直觉；第~10.6.3 节讨论从“视频预训练”到“动作微调”再到“蒸馏加速”的训练策略演进；第~10.6.4 节深入具身专用评测基准，解释开环与闭环的鸿沟；第~10.6.5 节介绍安全与物理风险预测的最新评测基准。本节最后归纳训练与评测的要点。
+
+\subsection{训练数据生态：构建具身数据的金字塔}
+
+训练一个泛化能力强的具身世界模型，最大的瓶颈不是模型架构，而是\textbf{高质量、大规模、带物理交互标签的数据}。2026 年的主流范式是将数据按“金字塔”结构进行混合，由顶至底包含三大来源。
+
+\textbf{金字塔顶层：真机遥操作数据。} 这是最昂贵但最精准的数据，包含高精度的动作标签（如关节角度、末端位姿）和真实的物理反馈。代表数据集包括 Open X-Embodiment 和 DROID。尽管规模通常在数十万到百万级别，但它们是模型对齐真实机器人本体动力学的“绝对锚点”。
+
+\textbf{金字塔中层：跨具身人类第一人称视频。} 这是目前提升世界模型泛化能力的关键。Ego4D 收录约 3670 小时的第一人称日常活动视频，涵盖了丰富的交互场景，但缺乏动作标签\cite{grauman2022ego4d}。如何从纯视觉视频中提取物理动作，是 2026 年的核心研究点。代表性突破包括：
+\begin{itemize}
+  \item \textbf{DreamDojo}（ICML 2026）：使用了多达 \textbf{44,000 小时}的自我中心人类视频。它引入了\textbf{连续隐动作（Continuous Latent Actions）}，即不要求精确的机器人关节角，而是提取一个表示“手部运动趋势”的高维潜向量作为代理动作标签，将无标签视频转化为可监督的交互数据\cite{gao2026dreamdojo}。
+  \item \textbf{Ropedia W0}：其核心创新是\textbf{统一运动学表征}。它通过相机的 6-DoF 位姿编码移动（Navigation），通过检测人手关节并投影到 3D 空间的骨架编码操作（Manipulation）。这种表示在人类和不同形态的机器人之间建立了一个共享的物理空间\cite{liu2026ropedia}。
+\end{itemize}
+
+\textbf{金字塔底层：大规模仿真与生成数据。} 例如 EmbodiedWorld-200K，包含超 20 万个带有层级标注（底层相机轨迹到高层语义指令）的样本，专门用于开放世界导航规划的长程交互训练\cite{feng2026embodiedworld}。
+
+\subsection{核心训练目标：损失函数的设计直觉}
+
+具身世界模型的损失函数，本质上是要解决一个矛盾：如何让模型既生成逼真的未来画面，又确保这画面中蕴含的物理状态能够被动作准确执行。主流的损失项可以归结为四类。
+
+\textbf{视觉/隐空间流匹配损失（Flow Matching Loss）。} 
+这是当前 WAM 最常用的生成目标。传统的扩散模型需要数十步去噪，而流匹配直接学习一个确定性的“速度场”（ODE），将随机噪声平滑地“流”向目标画面。
+\begin{equation}
+   \mathcal{L}_{\text{FM}} = \mathbb{E}_{t, x_0, x_1} \left[ \| v_{\theta}(x_t, t) - (x_1 - x_0) \|_2^2 \right],
+\end{equation}
+其中 \(x_t = (1-t)x_0 + t x_1\)。\(t\) 标记从噪声 \(x_0\) 到目标样本 \(x_1\) 的插值进度。\(\pi_0\) 用这条速度场生成动作块。UWM 为动作和视频分别设置扩散时间步 \(\tau_a\) 与 \(\tau_v\)。
+
+\textbf{动作扩散损失（Action Diffusion）。} 
+在 Joint WAM 中，动作本身也是一个生成过程。例如 UWM 使用独立的噪声步数 \(\tau_a\) 和 \(\tau_v\)，动作损失 \(\mathcal{L}_{\text{act}}^{\text{diff}}\) 与视频损失 \(\mathcal{L}_{\text{rgb}}^{\text{diff}}\) 在共享骨干上联合优化\cite{uwm2025}。
+
+\textbf{视觉到动作对齐损失（VITA Loss）。}
+这是 2026 年一个极具洞察力的诊断性突破。研究指出，即使模型预测的未来画面看起来极其逼真，从中恢复出的动作在执行时依然会崩溃。原因在于：\textbf{模型把容量浪费在了无关的背景上}。为此，\textbf{VITA 损失}被提出\cite{zhao2026vita}。AoE 是该文提出的冻结相机空间逆动力学模型。记 \(f_{\phi}\) 为 AoE 在观测对上给出的动作流预测，\(\mathbf{v}^{\star}\) 为真实动作流目标，则
+\begin{equation}
+   \mathcal{L}_{\text{VITA}}
+   = \mathbb{E}\left[\left\| f_{\phi}(s_t,\hat{s}_{t+1}) - f_{\phi}(s_t,s_{t+1}) \right\|_2^2\right]
+   + \mathbb{E}\left[\left\| f_{\phi}(s_t,\hat{s}_{t+1}) - \mathbf{v}^{\star}_t \right\|_2^2\right],
+\end{equation}
+其中 \(\hat{s}_{t+1}\) 是模型生成的未来观测，\(s_{t+1}\) 是记录下来的真实未来观测。第一项让生成未来与真实未来在 AoE 看来给出相近的动作，第二项把这一动作信息锚定到产生该转移的真实动作。VITA 损失通过冻结的 AoE 逆动力学接口将动作对齐梯度回传至世界模型，强行将生成容量从无关背景重定向到夹爪位姿与物体交互几何区域（如图~\ref{fig:vita-loss-ch10} 所示）。实验表明，仅加入这一项损失，就能将生成未来的执行成功率显著提升。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=2.4cm, minimum height=1.0cm,
+                align=center, font=\scriptsize},
+    frozen/.style={rectangle, rounded corners, draw=blue!70!black, thick, dashed,
+                   fill=blue!8, minimum width=2.8cm, minimum height=1.0cm,
+                   align=center, font=\scriptsize},
+    loss/.style={rectangle, rounded corners, draw=red!75!black, thick,
+                 fill=red!8, minimum width=2.6cm, minimum height=1.0cm,
+                 align=center, font=\scriptsize},
+    arrow/.style={->, thick, structurecolor},
+    grad/.style={->, thick, red!75!black, dashed}
+  ]
+    \node[box, fill=gray!12] (in) at (0, 0) {当前观测 \(s_t\)\\+ 语言指令 \(l\)};
+    \node[box, fill=second!15] (wm) at (3.2, 0) {\textbf{世界模型 \(\mathcal{W}_\theta\)}\\生成未来 \(\hat{s}_{t+1}\)};
+    \node[frozen] (aoe) at (6.8, 0) {\textbf{冻结逆动力学 AoE}\\（参数固定，仅回传梯度）};
+    \node[loss] (lvita) at (10.5, 0) {\textbf{VITA 动作对齐损失}\\\(\mathcal{L}_{\mathrm{match}}+\mathcal{L}_{\mathrm{GT}}\)};
+
+    \node[box, fill=gray!12, minimum height=0.75cm] (gt) at (10.5, 1.55) {真实动作真值 \(a_t\)};
+    \node[box, fill=third!12, minimum height=0.75cm] (lvid) at (3.2, 1.55) {标准视频生成损失 \(\mathcal{L}_{\text{FM}}\)};
+
+    \draw[arrow] (in) -- (wm);
+    \draw[arrow] (wm) -- node[above, font=\scriptsize] {\(\hat{s}_{t+1}\)} (aoe);
+    \draw[arrow] (in.south) -- ++(0,-0.55) -| node[pos=0.12, below, font=\scriptsize] {当前观测 \(s_t\)} (aoe.south);
+    \draw[arrow] (aoe) -- node[above, font=\scriptsize] {\(\hat{a}_t\)} (lvita);
+    \draw[arrow] (gt) -- (lvita);
+    \draw[arrow] (wm) -- (lvid);
+
+    \draw[grad] (lvita.south) -- ++(0,-1.25) -| node[pos=0.25, below, font=\scriptsize, text=red!75!black] {动作梯度经冻结 AoE 回传 \(\mathcal{W}_\theta\)，聚焦夹爪与交互几何} (wm.south);
+  \end{tikzpicture}}
+  \caption{VITA 损失把当前观测与生成的未来画面送入冻结的逆动力学模型。匹配项比较生成未来与记录未来上的 AoE 动作，锚定项再与真实动作流比较；两项一起回传梯度，使生成集中到夹爪与交互几何。}
+  \label{fig:vita-loss-ch10}
+\end{figure}
+
+\textbf{结构化表征预测损失。}
+为了不生成完整像素，DreamWAM 等方法在训练时引入了\textbf{几何与语义残差预测}。它通过门控机制，将深度（Depth）和语义（DINOv2 特征）的预测误差作为辅助损失，仅用于更新共享骨干，在推理时不激活这些分支，从而以极低的成本获得物理空间的感知\cite{yang2026dreamwam}。
+
+\subsection{三阶段训练策略：从物理常识到实时控制}
+
+为了让世界模型既能理解物理规律，又能实时控制，2026 年的训练流程普遍采用三阶段策略（图~\ref{fig:training-pipeline}）。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    stage/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                  fill=structurecolor!10, minimum width=3.5cm, minimum height=1.2cm,
+                  align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[stage, fill=second!15] (s1) at (0, 0) {\textbf{阶段一：视频预训练}\\ 大规模人类视频 / 仿真\\ 学习物理规律};
+    \node[stage, fill=third!15] (s2) at (5.5, 0) {\textbf{阶段二：动作后训练}\\ 少量真机数据微调\\ 对齐真实本体};
+    \node[stage, fill=orange!15] (s3) at (11, 0) {\textbf{阶段三：蒸馏加速}\\ 一致性 / 预算对齐\\ 满足实时控制};
+
+    \draw[arrow] (s1) -- (s2);
+    \draw[arrow] (s2) -- (s3);
+  \end{tikzpicture}}
+  \caption{具身世界模型的三阶段训练流程。}
+  \label{fig:training-pipeline}
+\end{figure}
+
+\textbf{阶段一：视频预训练（Video Pretraining）。} 在大规模视频上，利用流匹配损失学习物理世界的动态规律。此时模型可能只具备视觉能力。DreamDojo 在这一阶段将 44k 小时人类视频与连续隐动作对齐，使模型掌握丰富的交互常识\cite{gao2026dreamdojo}。数据规模因工作而异：Ropedia W0 使用 10k 小时人类 + 3k 小时机器人数据。
+
+\textbf{阶段二：动作后训练（Action Post-Training）。} 在少量真机数据上进行微调。这里有一个极具前景的范式：不直接部署真机试错，而是用视频世界模型作为\textbf{低成本环境代理}，在模型内部进行强化学习（RL）。EmbodiedWorld-200K 的实验证明，在模型内部进行 RL 后训练可以显著提升分布外（OOD）场景的表现\cite{feng2026embodiedworld}。
+
+\textbf{阶段三：推理加速与蒸馏（Distillation）。} 扩散/流匹配模型的多步去噪无法满足实时控制（>10Hz）的需求。主流方案包括：
+\begin{itemize}
+  \item \textbf{一致性/预算对齐蒸馏}：AnyStep-WAM 提出预算对齐的蒸馏目标，将多步采样压缩至极少步数，同时保留端点监督\cite{yuan2026anystep}。
+  \item \textbf{教师强制蒸馏}：DreamDojo 通过蒸馏管线，将模型加速至 \textbf{10.81 FPS}。这一帧率是否满足具体 VR 或闭环任务，取决于该任务要求的控制频率\cite{gao2026dreamdojo}。
+\end{itemize}
+
+\subsection{评测基准：开环与闭环的鸿沟}
+
+具身世界模型的评测必须严格区分“预测是否像”与“决策是否有用”。图~\ref{fig:eval-taxonomy} 展示了评测的三个层次。
+
+\begin{figure}[htbp]
+  \centering
+    \figfit{\begin{tikzpicture}[
+    box/.style={rectangle, rounded corners, draw=structurecolor, thick,
+                fill=structurecolor!10, minimum width=4cm, minimum height=1.2cm,
+                align=center, font=\footnotesize},
+    arrow/.style={->, thick, structurecolor}
+  ]
+    \node[box, fill=second!15] (open) at (0, 0) {\textbf{第一层：开环评测}\\ 预测保真度\\ (FVD / 运动正确性)};
+    \node[box, fill=third!15] (closed) at (5.5, 0) {\textbf{第二层：闭环评测}\\ 任务成功率\\ (World-in-World)};
+    \node[box, fill=orange!15] (safe) at (11, 0) {\textbf{第三层：安全可信}\\ 物理风险预测\\ (ICAT / SafeDojo)};
+
+    \draw[arrow] (open) -- (closed);
+    \draw[arrow] (closed) -- (safe);
+  \end{tikzpicture}}
+  \caption{具身世界模型评测的三层结构。}
+  \label{fig:eval-taxonomy}
+\end{figure}
+
+\textbf{第一层：开环生成质量评测。} 这类基准在给定初始帧后，让模型自回归生成未来，主要衡量视觉与运动学的保真度。代表基准是 \textbf{EWMBench}（Agibot 团队）：它从 \textbf{场景一致性}（背景物体是否凭空消失）、\textbf{运动正确性}（机械臂末端轨迹是否与真实对齐）和 \textbf{语义对齐}（是否完成了指令任务）三个维度进行打分，明确拒绝画面华丽但物理错误的生成\cite{yue2025ewmbench}。
+
+\textbf{第二层：闭环任务成功率。} 这是检验世界模型能否作为环境代理、支撑闭环规划的试金石。\textbf{World-in-World}（ICLR 2026 Oral）是首个在闭环具身环境中评估生成式世界模型的平台。它使用统一的“Propose-Simulate-Revise”规划策略和统一接口，将异构世界模型接入闭环。其核心发现表明：\textbf{视觉质量本身并不保证任务成功；使用动作数据做后训练，比单纯升级更强的视频生成器有效得多}\cite{zhang2026worldinworld}。
+
+\textbf{动作-状态一致性。} 为了弥合开环与闭环的鸿沟，本书用这一诊断检查模型输出的动作 \(a\) 与预测的未来 \(s'\) 是否自洽。如果一个预测“向左转”的模型，输出的动作却是向右的，这说明动作与预测未来不一致，详见第10.5.6节。这项检查不能代替真实环境中的闭环回报。
+
+\subsection{安全与可信度评测：物理风险预测}
+
+若要在真实物理世界部署，世界模型必须能预测“动作的灾难性后果”。传统的视觉基准完全无法覆盖这一点。
+
+\textbf{RoboTrustBench。} 现有基准假设输入指令是安全的，但这在现实中不成立。RoboTrustBench 覆盖了 \textbf{正常、约束敏感、反事实、对抗} 四种场景。它基于真实数据构建了 1,207 个专家验证的指令对，发现当前模型在面对“把刀递给人类”等危险指令时，往往直接生成视觉连贯的动作，但在\textbf{约束推理和危险指令抑制}上表现极差\cite{li2026robotrustbench}。
+
+\textbf{ICAT（Incident-Case-Grounded Adaptive Testing）。} 该基准基于真实工业事故报告构建物理风险记忆。它给模型输入包含潜在危险的场景，测试模型能否识别出“重力导致掉落”或“机械臂碰撞”的因果链。实验表明，主流世界模型经常\textbf{遗漏关键触发条件，并严重低估危险的严重程度}\cite{lai2026icat}。ICAT 关注风险预测。
+
+\textbf{SafeDojo（训练与评测一体化）。} 
+这不仅仅是一个评测集，更是一种训练框架。它在交互式视频世界模型之上进行安全强化学习：
+\begin{enumerate}
+  \item 使用成功分类器评估预测帧的任务完成度；
+  \item 使用安全头预测每一步动作的\textbf{接触概率}（碰撞率）；
+  \item 两个信号通过拉格朗日约束的 GRPO 算法平衡。
+\end{enumerate}
+在 SafeLIBERO Level I 上，SafeDojo 将安全成功率提升至 \textbf{53.25\%}（比最强基线提升 8.25 个百分点），并在真实 Franka 机械臂上验证了有效性\cite{safedojo2026}。SafeDojo 关注安全 RL 训练。
+
+
+具身世界模型的训练与评测正在走向成熟。训练端形成了“视频预训练 + 动作后训练 + 蒸馏加速”的流水线，损失函数从单纯的重建演变为包含 VITA 动作对齐等复合目标。评测端则从只看视觉指标，转向以\textbf{闭环任务成功率}和\textbf{物理风险预测}为主要依据。一个合格的具身世界模型，必须兼顾合理想象与安全执行。
+
+
+\section{前沿挑战与开放问题}
+
+本章前面的小节分别讨论了具身基础模型的两大范式：以“反应式映射”为主的 VLA，以及以“联合预测未来与动作”为主的 WAM；并进一步探讨了它们的训练范式与评测基准。尽管 2026 年的模型在视觉逼真度和任务泛化性上取得了长足进步，但距离“在真实开放物理世界中安全、可靠、通用地工作”仍有显著差距。本节结合前述架构与应用，总结出具身基础模型走向落地所面临的五大核心前沿挑战。
+
+\subsection{动作对齐与可执行性鸿沟}
+
+无论是 VLA 还是 WAM，面临的最根本挑战是\textbf{预测空间与动作空间的不匹配}。对于 VLA，模型直接输出动作，训练目标通常不显式监督接触力和物理后果；对于 WAM，虽然能生成极其逼真的未来视频，但这并不意味着从中反推的（或联合生成的）动作在物理上是可执行、且与真实本体动力学相兼容的。
+
+正如第~10.6.2 节讨论的 \textbf{VITA 损失}所揭示的：若训练时没有把生成约束到可执行动作上，模型容易把容量用在无关背景上，预测未来看起来合理，动作却无法执行\cite{zhao2026vita}。在 WAM 中，如何保证生成的未来状态与动作指令之间保持严格的\textbf{动作-状态一致性}（Action-State Consistency），并在不同机器人本体（如双臂与灵巧手）之间建立统一的动作接口（如像素运动、3D 点轨迹），依然是一个开放难题\cite{shen2026wamsurvey,hydra0_2026}。
+
+\subsection{长时程记忆与闭环误差累积}
+
+当前的具身模型在短时（几秒到几十秒）的桌面任务上表现优异，但在跨越数分钟甚至数小时的长程任务（如“整理整个房间”）中举步维艰。其核心阻碍在于\textbf{闭环推理时的误差累积}。
+
+在闭环控制中，模型前一帧的微小预测偏差，会作为下一帧的条件输入，导致误差呈指数级放大。当前主流的 Transformer 骨干（如 LLaMA 架构）依赖 KV-cache 来保存历史，但面对高频视觉输入，上下文窗口会迅速耗尽\cite{lu2026wamsurvey}。虽然在纯视频生成领域，人们尝试用 SSM（如 Mamba）或压缩记忆机制来扩展上下文长度，但在要求极高实时性的具身动作生成中，如何构建一个\textbf{轻量级、可快速检索、且能随时间遗忘冗余信息}的记忆机制，仍缺乏成熟的解决方案。
+
+\subsection{物理约束与因果推理的缺失}
+
+尽管大模型吸收了海量互联网视频，但它们往往学到的只是“统计相关性”，而非“物理因果律”。
+
+例如，模型知道“杯子被推会掉落”，但如果遇到一个质量分布完全不同、或表面摩擦系数极小的未知杯子，它可能无法正确预测接触力。当模型缺乏真正的物理引擎级理解时，它在面对反事实场景（“如果我没有抓稳，杯子会砸到脚吗？”）时，就会产生严重的幻觉。第~10.6.5 节提到的 \textbf{ICAT} 评测表明，主流世界模型经常遗漏危险机制的触发条件，并严重错估风险的严重性\cite{lai2026icat}。如何将刚体动力学、接触力学或物理惩罚（如防穿模约束）作为先验嵌入到生成式的 WAM 中（例如 4D 空间中的场表示与碰撞检测），是提升其物理常识的关键。
+
+\subsection{实时控制与推理效率的权衡}
+
+具身系统的底层控制（如平衡、力控、避障）通常要求 \textbf{50Hz--1kHz} 的极高运行频率。然而，无论是 VLA 还是 WAM，其核心视觉-语言骨干通常包含数十亿参数，即使是采用流匹配（Flow Matching）加速，单次前向传播的延迟也难以满足毫秒级响应。
+
+虽然 2026 年出现了诸多破局方案，例如通过动作分块（Action Chunking）降低调用频率、用蒸馏将多步去噪压缩为单步（如 AnyStep-WAM \cite{yuan2026anystep}），或者干脆在推理时切断视频生成（如 Fast-WAM \cite{fastwam2026}），但这些方法往往是在\textbf{牺牲一部分长时前瞻能力或预测精度，来换取实时性}。如何在保持“大模型深度理解”和“实时高频控制”之间实现真正的无损平衡，是系统架构与算法层面的双重挑战。
+
+\subsection{数据壁垒与跨具身泛化}
+
+第~10.6.1 节讨论的“数据金字塔”是目前解决数据稀缺的折中方案，但它仍然面临巨大的工程鸿沟。顶层的高质量真机数据采集成本极其昂贵。中层人类视频的规模见第 10.6.1 节：Ego4D 约 3670 小时，DreamDojo 4.4 万小时；这些视频存在视角偏差，也缺少动作标签。底层的仿真数据则存在难以抹平的 Sim2Real 差距\cite{gao2026dreamdojo}。
+
+
+% ============================================================
+\section{本章小结}
+\label{sec:summary-ch10}
+% ============================================================
+
+本章系统梳理了具身基础模型从视觉-语言-动作模型（VLA）向世界-动作模型（WAM）演进的完整技术脉络。
+
+第~10.1 节首先界定了具身系统的基本概念，说明了物理具身、感知-行动闭环、动作空间（关节/笛卡尔、离散/连续）以及本体感受如何构成模型设计的基础约束。第~10.2 节将世界模型在具身系统中的角色归纳为三类：作为离线数据生成器的数据合成引擎、作为闭环交互环境的环境代理，以及作为实时控制回路的机器人大脑。第~10.3 节从架构集成视角，剖析了世界模型与策略融合的三种范式，即模块化、顺序与统一，并指出其核心权衡在于\textbf{耦合性与可审计性}的此消彼长。
+
+第~10.4 节以系列演进为主线，详尽梳理了 VLA 的过去与现在。RT 系列确立了动作 Token 化的范式；OpenVLA 与 Octo 分别奠定了开源基座与连续动作生成的基础；$\pi$ 系列通过流匹配、开放世界泛化与 RECAP 强化学习后训练，不断推高 VLA 的性能上限；GR00T 系列则将双系统 VLA 成功落地于人形机器人。在此基础上，第~10.4.5 节深入剖析了双系统架构（System 1/2/0）的频率分层与通信机制，第~10.4.6 节总结了 2026 年 VLA 在推理控制统一、恢复实时闭环与跨技能合并上的工程深化。然而，VLA 的边界也在此显现：它缺乏对物理未来的显式预测，这正是 WAM 诞生的动因。
+
+第~10.5 节全面确立了 WAM 的范式地位。WAM 不再只学观察-动作映射，而是建模未来状态与动作的联合分布 \(p(s', a \mid o, l)\)。架构上，WAM 分为\textbf{Cascaded（先预测、后动作）}与\textbf{Joint（联合生成）}两大流派。在工程前沿上，以 Fast-WAM 和 GigaWorld-Policy 为代表的\textbf{“训练时联合、推理时解耦”}趋势，打破了“推理时必须显式想象未来”的常识。同时，预测基底（从完整像素到隐空间特征，再到无显式未来）的演进，揭示了 WAM “只为控制保留最关键信息”的本质。
+
+第~10.6 节和第~10.7 节讨论了如何训练、评测以及还面临哪些挑战。训练端形成了“人类视频预训练 + 真机动作后训练 + 蒸馏加速”的三阶段范式，损失函数（如 VITA 损失）的设计开始强制模型关注与动作相关的几何特征。评测端则彻底抛弃了单一只看视觉指标的做法，转向以\textbf{闭环任务成功率}（如 World-in-World）和\textbf{物理风险预测能力}（如 SafeDojo、ICAT）为主要依据。
+
+按第2章的主线，具身模型的模型偏差有一种特有形态：\textbf{动作-观测错位}。模型可以把未来画面预测得很准，但动作执行后物理世界可能进入不同状态。诊断指标包括动作-状态一致性、闭环碰撞率与仿真-真实转移落差。这些指标构成了评估具身模型质量的第一道防线。
+
+回顾全章，VLA 与 WAM 的关系可以概括为：VLA 学的是“现在看到什么 \(\to\) 我该怎么动”；而 WAM 学的是“世界接下来会怎么变 \(\to\) 为了得到那个未来我该怎么动”。2026 年的关键进展在于，这两条路线正在深度融合：VLA 开始通过子目标生成和强化学习内化预测能力，WAM 则通过跳过未来生成来压缩推理成本。正如本书一直强调的评测立场：\textbf{预测得准不等于决策得好，闭环任务成功才是检验具身世界模型的终极标尺}。
+
+\textbf{本章遗留问题与第11章任务。} 本章探讨了通用机器人操作与导航中的具身基础模型。但当一个具身智能体被放置在有着严格交通法规、高速运动、且错误代价为生命危险的公路上时，情况会发生本质变化。第11章将转向自动驾驶。第11章将回答：世界模型如何处理城市场景下海量的动态参与者？如何生成可控的对抗性场景以验证安全性？GAIA-2 与 DAWN 是如何将世界模型推向行车决策的？读者应带着本章的闭环失败模式与安全指标阅读第11章，体会自动驾驶对实时性与安全性的极致要求。
+
+\begin{problemset}
+  \item[\textbf{[基础]}] 具身智能为什么需要世界模型？请从“缺乏前瞻性”和“泛化性差”两个角度分析，并说明世界模型如何缓解这两个瓶颈。
+  \item[\textbf{[基础]}] 请对比世界模型在具身智能中的三种角色（数据合成引擎、环境代理和机器人大脑）的核心功能和关键要求。
+  \item[\textbf{[基础]}] 架构融合范式的耦合强度由哪两个维度决定？请用这两个维度分析模块化架构、顺序架构和统一架构的差异。
+  \item[\textbf{[基础]}] 请按 RT、OpenVLA/Octo、$\pi$、GR00T 说明各系列回答的核心问题。$\pi_{0.5}$ 相比 $\pi_0$ 有哪些关键改进？GR00T N1 在双系统架构中扮演什么角色？
+  \item[\textbf{[基础]}] 请解释双系统 VLA 架构中“系统 1”和“系统 2”的分工，并分析这一设计的动机。
+  \item[\textbf{[基础]}] WAM 的正式定义是什么？请从联合分布建模的角度解释 WAM 与 VLA 的核心区别。
+  \item[\textbf{[基础]}] 请比较 Cascaded WAM 和 Joint WAM 的异同，分析各自的优势和挑战，并说明它们与模块化/顺序/统一架构的关系。
+  \item[\textbf{[基础]}] 请从联合分布概率分解的角度，比较 Joint WAM 与 Cascaded WAM 的因子分解。
+  \item[\textbf{[基础]}] DreamZero 的核心技术创新是什么？它如何实现 7 Hz 闭环控制与跨具身微调？少样本具身适应能力对通用机器人基础模型有何意义？
+  \item[\textbf{[基础]}] 具身世界模型的训练范式有哪几种？各适用于什么场景？
+  \item[\textbf{[思辨]}] 请分析具身世界模型面临的前沿挑战，并说明每个挑战对具身智能发展的影响。
+  \item[\textbf{[思辨]}] 什么是“动作-观测错位”（Action-Observation Misalignment）？请说明它与第2.3节模型偏差的关系。为什么视觉质量很高的 WAM 仍可能在执行时出现动作-观测错位？
+  \item[\textbf{[思辨]}] VITA 损失是如何缓解“动作-状态一致性”问题的？它与第5章视频生成中的“动作响应失效”有何本质区别？
+  \item[\textbf{[实现]}] 给定一个 WAM，计算动作-状态一致性指标。尝试加入 VITA 损失（在训练时额外用一个冻结的逆动力学模型约束），观察动作-状态一致性是否提升，闭环成功率是否上升。
+  \item[\textbf{[思辨]}] 假设你要设计一个面向家庭服务的具身智能系统，你会如何选择世界模型架构（VLA, Cascaded WAM 还是 Joint WAM）、训练范式和评测体系？请给出你的设计思路，并预测它最可能遭遇的失败模式。
+\end{problemset}
+
+\printbibliography[heading=subbibintoc, title={本章参考文献}]
+\end{refsection}
