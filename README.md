@@ -271,8 +271,8 @@ bash scripts/clean.sh --all    # 同时删除 PDF
   </tr>
   <tr>
     <td align="center" valign="middle">
-      <a href="assets/具身智能技术交流群.jpg">
-        <img src="assets/具身智能技术交流群.jpg" width="280" alt="具身交流群微信入群二维码，点击查看原图" />
+      <a href="assets/具身智能技术交流群.png">
+        <img src="assets/具身智能技术交流群.png" width="280" alt="具身交流群微信入群二维码，点击查看原图" />
       </a>
     </td>
     <td align="center" valign="middle">
